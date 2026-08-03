@@ -16,7 +16,7 @@ from dotenv import load_dotenv
 # Configure logging
 log_file_path = os.path.abspath(os.path.join(
     os.path.dirname(__file__), '../sustain.log'))
-logging.basicConfig(filename=log_file_path, level=logging.DEBUG,
+logging.basicConfig(filename=log_file_path, level=logging.INFO,
                     format='%(asctime)s - %(levelname)s - %(message)s')
 
 # Load environment variables from .env file
