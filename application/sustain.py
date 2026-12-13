@@ -12,7 +12,6 @@ import os
 import re
 
 from openai import OpenAI, APIError, APIConnectionError, RateLimitError, AuthenticationError
-import spacy
 import tiktoken
 from word2number import w2n
 
@@ -170,7 +169,6 @@ class TextOptimizer:
     '''Optimize text for better readability and conciseness.'''
 
     def __init__(self):
-        self.nlp = spacy.load("en_core_web_sm")
         self.contractions = self.load_contractions()
         self.phrases_to_remove = self.load_phrases_to_remove()
 

@@ -6,6 +6,7 @@ import logging
 import os
 import platform
 import ctypes
+import functools
 import tkinter as tk
 
 import spacy
@@ -22,11 +23,15 @@ logging.basicConfig(filename=log_file_path, level=logging.INFO,
 # Load environment variables from .env file
 load_dotenv()
 
+@functools.lru_cache(maxsize=1)
+def load_nlp():
+    '''Load the spaCy model once; loading it takes ~0.3 s.'''
+    return spacy.load("en_core_web_sm")
+
 def track_token_length(message):
     '''Track the token length of a message.'''
-    nlp = spacy.load("en_core_web_sm")
-    doc = nlp(message)
-    return len(doc)
+    # Counting tokens needs only the tokenizer, not the tagger/parser/NER
+    return len(load_nlp().make_doc(message))
 
 def main():
     '''Main function to run the chat application.'''
@@ -83,7 +88,7 @@ def main():
 
     # Check if spaCy model is installed, if not, download it
     try:
-        spacy.load("en_core_web_sm")
+        load_nlp()
     except OSError:
         download("en_core_web_sm")
 
