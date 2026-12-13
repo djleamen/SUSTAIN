@@ -7,6 +7,7 @@ before sending the input to the OpenAI API.
 
 import ast
 import logging
+import math
 import operator
 import os
 import re
@@ -60,6 +61,10 @@ class OpenAIClient:
 class MathOptimizer:
     '''Optimize mathematical expressions to avoid using AI.'''
 
+    # Answers longer than this are refused before they are worked out:
+    # "9^9^9" has ~370 million digits and would freeze the app for hours.
+    MAX_RESULT_DIGITS = 1000
+
     def __init__(self):
         # Initialize word-to-operator mappings
         self.word_to_operator = {
@@ -90,8 +95,10 @@ class MathOptimizer:
             user_input,
             flags=re.IGNORECASE
         )
-        user_input = re.sub(r'[^\w\s\+\-\*/\^\(\)]', '',
+        user_input = re.sub(r'[^\w\s\+\-\*/\^\(\)\.]', '',
                             user_input)  # Remove invalid characters
+        # Keep decimal points ("1.5"), drop sentence-ending ones ("2 plus 2.")
+        user_input = re.sub(r'\.(?!\d)', '', user_input)
         return ' '.join(user_input.split())  # Remove excessive spaces
 
     def recognize_math(self, user_input):
@@ -149,20 +156,45 @@ class MathOptimizer:
             }
 
             def _eval(node):
-                if isinstance(node, ast.Constant):  # Python 3.8+
+                # ast.Num was removed in Python 3.14; Constant covers 3.8+
+                if isinstance(node, ast.Constant) and type(node.value) in (int, float):
                     return node.value
-                elif isinstance(node, ast.Num):  # For older Python versions
-                    return node.n
-                elif isinstance(node, ast.BinOp):
-                    return operators[type(node.op)](_eval(node.left), _eval(node.right))
-                elif isinstance(node, ast.UnaryOp):
+                elif isinstance(node, ast.BinOp) and type(node.op) in operators:
+                    left, right = _eval(node.left), _eval(node.right)
+                    if isinstance(node.op, ast.Pow) and self._pow_too_large(left, right):
+                        raise OverflowError("number too large to compute")
+                    return operators[type(node.op)](left, right)
+                elif isinstance(node, ast.UnaryOp) and type(node.op) in operators:
                     return operators[type(node.op)](_eval(node.operand))
                 else:
-                    raise TypeError(f"Unsupported operation: {type(node)}")
+                    raise ValueError(f"Unsupported operation: {type(node)}")
 
-            return _eval(ast.parse(expr, mode='eval').body)
-        except (SyntaxError, ValueError, ZeroDivisionError, OverflowError) as e:
+            result = _eval(ast.parse(expr, mode='eval').body)
+            # Products of large powers can still outgrow what can be displayed
+            if isinstance(result, int) and abs(result) >= 10 ** self.MAX_RESULT_DIGITS:
+                raise OverflowError("number too large to compute")
+            if isinstance(result, float):
+                if not math.isfinite(result):
+                    raise OverflowError("number too large to compute")
+                # Show 0.1 * 3 as 0.3, not 0.30000000000000004
+                result = float(f"{result:.12g}")
+            return result
+        except ZeroDivisionError as e:
+            # SyntaxError/ValueError propagate: solve_math turns them into the
+            # invalid-expression signal so the query falls back to the API.
             return f"Error: {str(e)}"
+        except OverflowError:
+            # Float overflow reports "(34, 'Numerical result out of range')"
+            return "Error: number too large to compute"
+
+    @classmethod
+    def _pow_too_large(cls, base, exponent):
+        """Whether base ** exponent would have more than MAX_RESULT_DIGITS digits."""
+        if not isinstance(base, (int, float)) or not isinstance(exponent, (int, float)):
+            return False
+        if abs(base) <= 1 or exponent <= 0:
+            return False
+        return exponent * math.log10(abs(base)) > cls.MAX_RESULT_DIGITS
 
 
 class TextOptimizer:
