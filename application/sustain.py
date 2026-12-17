@@ -65,6 +65,15 @@ class MathOptimizer:
     # "9^9^9" has ~370 million digits and would freeze the app for hours.
     MAX_RESULT_DIGITS = 1000
 
+    # Number words by role, for checking that a run names one number
+    UNITS = {'zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven',
+             'eight', 'nine'}
+    TEENS = {'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen',
+             'sixteen', 'seventeen', 'eighteen', 'nineteen'}
+    TENS = {'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty',
+            'ninety'}
+    SCALES = {'hundred', 'thousand', 'million', 'billion'}
+
     def __init__(self):
         # Initialize word-to-operator mappings
         self.word_to_operator = {
@@ -87,6 +96,108 @@ class MathOptimizer:
         except ValueError:
             return user_input  # Return as-is if it's not a valid word-to-number
 
+    @classmethod
+    def _is_number_word(cls, token):
+        """True for words w2n can read ("five", "hundred", "twenty-five").
+
+        A hyphen at either end, or two in a row, means it is not one word:
+        "-two" is a minus sign and a number. Inside a hyphenated number,
+        "and" may follow a scale word, as in "one-hundred-and-five".
+        """
+        parts = token.lower().split('-')
+        if not all(parts):
+            return False
+        for i, part in enumerate(parts):
+            if part in w2n.american_number_system:
+                continue
+            if (part == 'and' and i < len(parts) - 1
+                    and any(p in cls.SCALES for p in parts[:i])):
+                continue
+            return False
+        return True
+
+    @classmethod
+    def _reads_as_one_number(cls, words):
+        """Whether number words name a single number.
+
+        w2n adds up whatever it is given ("five two" -> 7, "nineteen eighty
+        four" -> 1524), so check the order first: a unit or teen can only be
+        followed by a scale word, a tens word by a unit or a scale word, and
+        only units may follow "point".
+        """
+        words = [w for w in words if w != 'and']
+        if 'point' in words:
+            i = words.index('point')
+            decimals = words[i + 1:]
+            return (bool(decimals) and all(w in cls.UNITS for w in decimals)
+                    and cls._reads_as_one_number(words[:i]))
+        for prev, word in zip(words, words[1:]):
+            if prev in cls.UNITS | cls.TEENS and word not in cls.SCALES:
+                return False
+            if prev in cls.TENS and word not in cls.UNITS | cls.SCALES:
+                return False
+        return True
+
+    @classmethod
+    def _split_signs(cls, tokens):
+        """Split a leading minus off a number word: "-two" -> "-", "two"."""
+        for token in tokens:
+            if (len(token) > 1 and token[0] == '-'
+                    and cls._is_number_word(token[1:])):
+                yield '-'
+                yield token[1:]
+            else:
+                yield token
+
+    @staticmethod
+    def _normalize_digits(token):
+        """Turn "007" into "7": Python rejects integer literals with leading zeros."""
+        try:
+            return str(int(token))
+        except ValueError:
+            # Past Python's 4300-digit limit for int(); the parser rejects it
+            return token
+
+    def convert_numbers(self, tokens):
+        """Replace each run of number words with its value.
+
+        Converting word by word turns "twenty five" into "20 5"; the whole run
+        has to go to w2n at once. "and" only continues a run after a scale
+        word, as in "one hundred and five"; "five and six" stays three tokens.
+        """
+        result, run = [], []
+
+        def flush():
+            trailing = []
+            while run and run[-1].lower() == 'and':
+                trailing.insert(0, run.pop())
+            words = ' '.join(run).lower().replace('-', ' ').split()
+            # w2n reads a lone "point" as 0 ("what's the point" is not math)
+            if (any(w != 'point' for w in words)
+                    and self._reads_as_one_number(words)):
+                try:
+                    result.append(str(w2n.word_to_num(' '.join(run))))
+                except ValueError:
+                    result.extend(run)
+            else:
+                result.extend(run)
+            result.extend(trailing)
+            run.clear()
+
+        for token in self._split_signs(tokens):
+            continues_number = (token.lower() == 'and'
+                                and any(t.lower() in self.SCALES for t in run))
+            if self._is_number_word(token) or continues_number:
+                run.append(token)
+            elif token.isdecimal():
+                flush()
+                result.append(self._normalize_digits(token))
+            else:
+                flush()
+                result.append(token)
+        flush()
+        return result
+
     def clean_input(self, user_input):
         """Clean up the input to remove unnecessary parts like question words and punctuation."""
         user_input = re.sub(
@@ -104,7 +215,11 @@ class MathOptimizer:
     def recognize_math(self, user_input):
         """Recognize a math expression by looking for numbers and operators."""
         math_pattern = (
-            r'(\d+|\w+)\s*(\+|\-|\*|\/|\bplus\b|\bminus\b|\btimes\b|\bdivided\b|\bto\s+the\s+power\s+of\b|\^)' # pylint: disable=line-too-long
+            r'(\d+|\w+)\s*'
+            r'(\+|\-|\*|\/|\^'
+            r'|\bplus\b|\bminus\b|\btimes\b|\bmultiplied\s+by\b|\bdivided\b|\bover\b'
+            r'|\bto\s+the\s+power\s+of\b'
+            r'|(?<![a-z])x(?![a-z]))'  # "3 x 4" and "3x4", but not the x in "box"
             r'\s*(\d+|\w+)'
         )
         return bool(re.search(math_pattern, user_input, re.IGNORECASE))
@@ -112,19 +227,19 @@ class MathOptimizer:
     def convert_ops(self, user_input):
         """Convert word-based operators (e.g., 'plus') to mathematical symbols (e.g., '+')."""
         for word, op in self.word_to_operator.items():
-            user_input = user_input.replace(word, op)
+            if word == '^':
+                user_input = user_input.replace(word, op)
+            else:
+                # Whole words only: a plain replace turned "box" into "bo*".
+                user_input = re.sub(rf'(?<![a-z]){re.escape(word)}(?![a-z])', op,
+                                    user_input, flags=re.IGNORECASE)
         return user_input
 
     def solve_math(self, user_input):
         """Solve the mathematical expression."""
         user_input = self.clean_input(user_input)  # Step 1: Clean the input
-        input_parts = user_input.split()
-
-        # Step 2: Handle word-based numbers and operators
-        for i, part in enumerate(input_parts):
-            number = self.convert_number(part)
-            if number is not None:
-                input_parts[i] = str(number)
+        # Step 2: Turn number words ("twenty five") into digits
+        input_parts = self.convert_numbers(user_input.split())
 
         user_input = " ".join(input_parts)  # Step 3: Reconstruct the input
         user_input = self.convert_ops(user_input)  # Step 4: Convert operators
