@@ -65,6 +65,15 @@ class MathOptimizer:
     # "9^9^9" has ~370 million digits and would freeze the app for hours.
     MAX_RESULT_DIGITS = 1000
 
+    # Number words by role, for checking that a run names one number
+    UNITS = {'zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven',
+             'eight', 'nine'}
+    TEENS = {'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen',
+             'sixteen', 'seventeen', 'eighteen', 'nineteen'}
+    TENS = {'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty',
+            'ninety'}
+    SCALES = {'hundred', 'thousand', 'million', 'billion'}
+
     def __init__(self):
         # Initialize word-to-operator mappings
         self.word_to_operator = {
@@ -87,11 +96,67 @@ class MathOptimizer:
         except ValueError:
             return user_input  # Return as-is if it's not a valid word-to-number
 
+    @classmethod
+    def _is_number_word(cls, token):
+        """True for words w2n can read ("five", "hundred", "twenty-five").
+
+        A hyphen at either end, or two in a row, means it is not one word:
+        "-two" is a minus sign and a number. Inside a hyphenated number,
+        "and" may follow a scale word, as in "one-hundred-and-five".
+        """
+        parts = token.lower().split('-')
+        if not all(parts):
+            return False
+        for i, part in enumerate(parts):
+            if part in w2n.american_number_system:
+                continue
+            if (part == 'and' and i < len(parts) - 1
+                    and any(p in cls.SCALES for p in parts[:i])):
+                continue
+            return False
+        return True
+
+    @classmethod
+    def _reads_as_one_number(cls, words):
+        """Whether number words name a single number.
+
+        w2n adds up whatever it is given ("five two" -> 7, "nineteen eighty
+        four" -> 1524), so check the order first: a unit or teen can only be
+        followed by a scale word, a tens word by a unit or a scale word, and
+        only units may follow "point".
+        """
+        words = [w for w in words if w != 'and']
+        if 'point' in words:
+            i = words.index('point')
+            decimals = words[i + 1:]
+            return (bool(decimals) and all(w in cls.UNITS for w in decimals)
+                    and cls._reads_as_one_number(words[:i]))
+        for prev, word in zip(words, words[1:]):
+            if prev in cls.UNITS | cls.TEENS and word not in cls.SCALES:
+                return False
+            if prev in cls.TENS and word not in cls.UNITS | cls.SCALES:
+                return False
+        return True
+
+    @classmethod
+    def _split_signs(cls, tokens):
+        """Split a leading minus off a number word: "-two" -> "-", "two"."""
+        for token in tokens:
+            if (len(token) > 1 and token[0] == '-'
+                    and cls._is_number_word(token[1:])):
+                yield '-'
+                yield token[1:]
+            else:
+                yield token
+
     @staticmethod
-    def _is_number_word(token):
-        """True for words w2n can read ("five", "hundred", "twenty-five")."""
-        parts = [p for p in token.lower().split('-') if p]
-        return bool(parts) and all(p in w2n.american_number_system for p in parts)
+    def _normalize_digits(token):
+        """Turn "007" into "7": Python rejects integer literals with leading zeros."""
+        try:
+            return str(int(token))
+        except ValueError:
+            # Past Python's 4300-digit limit for int(); the parser rejects it
+            return token
 
     def convert_numbers(self, tokens):
         """Replace each run of number words with its value.
@@ -100,15 +165,16 @@ class MathOptimizer:
         has to go to w2n at once. "and" only continues a run after a scale
         word, as in "one hundred and five"; "five and six" stays three tokens.
         """
-        scales = {'hundred', 'thousand', 'million', 'billion'}
         result, run = [], []
 
         def flush():
             trailing = []
             while run and run[-1].lower() == 'and':
                 trailing.insert(0, run.pop())
+            words = ' '.join(run).lower().replace('-', ' ').split()
             # w2n reads a lone "point" as 0 ("what's the point" is not math)
-            if run and any(t.lower() != 'point' for t in run):
+            if (any(w != 'point' for w in words)
+                    and self._reads_as_one_number(words)):
                 try:
                     result.append(str(w2n.word_to_num(' '.join(run))))
                 except ValueError:
@@ -118,15 +184,14 @@ class MathOptimizer:
             result.extend(trailing)
             run.clear()
 
-        for token in tokens:
+        for token in self._split_signs(tokens):
             continues_number = (token.lower() == 'and'
-                                and any(t.lower() in scales for t in run))
+                                and any(t.lower() in self.SCALES for t in run))
             if self._is_number_word(token) or continues_number:
                 run.append(token)
             elif token.isdecimal():
-                # Normalize digits ("007" -> "7"); Python rejects leading zeros
                 flush()
-                result.append(str(int(token)))
+                result.append(self._normalize_digits(token))
             else:
                 flush()
                 result.append(token)

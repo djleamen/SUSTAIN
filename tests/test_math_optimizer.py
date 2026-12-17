@@ -40,6 +40,11 @@ def fixture_math_optimizer():
     # Digits with leading zeros are normalized, as before
     ("007 plus 3", 10),
     ("what is 010 times 2", 20),
+    # A hyphen in front of a number word is a minus sign
+    ("five -two", 3),
+    ("ten minus -three", 13),
+    ("-five plus two", -3),
+    ("one-hundred-and-five plus five", 110),
 ])
 def test_word_problems_are_answered_locally(math_optimizer, question, answer):
     assert math_optimizer.recognize_math(question)
@@ -51,6 +56,12 @@ def test_word_problems_are_answered_locally(math_optimizer, question, answer):
     "the box is 3 x 4 feet",
     "what is x plus 2",
     "what's the point of 2 plus 2",
+    # w2n would add these up ("five two" -> 7), so they are not numbers
+    "five two plus three",
+    "nineteen eighty four minus four",
+    "five-two plus one",
+    # Past Python's 4300-digit limit for int(); must not raise
+    "9" * 5000 + " plus 1",
 ])
 def test_text_that_only_looks_like_math_is_left_to_the_api(math_optimizer, text):
     # recognize_math may say yes, but solve_math must not produce a number:
@@ -83,3 +94,7 @@ def test_number_runs(math_optimizer):
     assert convert("five and six".split()) == ["5", "and", "6"]
     assert convert("the point".split()) == ["the", "point"]
     assert convert("three point five".split()) == ["3.5"]
+    assert convert("five -two".split()) == ["5", "-", "2"]
+    assert convert("one-hundred-and-five".split()) == ["105"]
+    assert convert("five two".split()) == ["five", "two"]
+    assert convert("twenty five thousand three hundred".split()) == ["25300"]
