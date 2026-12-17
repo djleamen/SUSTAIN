@@ -45,6 +45,11 @@ def fixture_math_optimizer():
     ("ten minus -three", 13),
     ("-five plus two", -3),
     ("one-hundred-and-five plus five", 110),
+    # Scale words in the order w2n reads them
+    ("nineteen hundred and five plus one", 1906),
+    ("two million three hundred thousand and five plus one", 2300006),
+    ("five million plus one", 5000001),
+    ("thousand plus one", 1001),
 ])
 def test_word_problems_are_answered_locally(math_optimizer, question, answer):
     assert math_optimizer.recognize_math(question)
@@ -60,6 +65,20 @@ def test_word_problems_are_answered_locally(math_optimizer, question, answer):
     "five two plus three",
     "nineteen eighty four minus four",
     "five-two plus one",
+    # w2n multiplies "hundred" by one word and adds the rest, so these come
+    # out wrong ("twenty five hundred" -> 200, "one hundred hundred" -> 200)
+    "twenty five hundred plus one",
+    "ninety-nine-hundred plus one",
+    "one hundred hundred plus one",
+    "three hundred two hundred plus one",
+    "hundred and five plus one",
+    "one thousand hundred plus one",
+    # w2n counts the last scale word twice here ("one million five
+    # thousand" -> 1006005)
+    "one million five thousand plus one",
+    # A scale word with nothing before it makes w2n raise IndexError
+    "one million thousand plus one",
+    "thousand-hundred plus one",
     # Past Python's 4300-digit limit for int(); must not raise
     "9" * 5000 + " plus 1",
 ])
@@ -98,3 +117,4 @@ def test_number_runs(math_optimizer):
     assert convert("one-hundred-and-five".split()) == ["105"]
     assert convert("five two".split()) == ["five", "two"]
     assert convert("twenty five thousand three hundred".split()) == ["25300"]
+    assert convert("one hundred hundred".split()) == ["one", "hundred", "hundred"]
