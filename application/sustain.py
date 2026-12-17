@@ -87,6 +87,48 @@ class MathOptimizer:
         except ValueError:
             return user_input  # Return as-is if it's not a valid word-to-number
 
+    @staticmethod
+    def _is_number_word(token):
+        """True for words w2n can read ("five", "hundred", "twenty-five")."""
+        parts = [p for p in token.lower().split('-') if p]
+        return bool(parts) and all(p in w2n.american_number_system for p in parts)
+
+    def convert_numbers(self, tokens):
+        """Replace each run of number words with its value.
+
+        Converting word by word turns "twenty five" into "20 5"; the whole run
+        has to go to w2n at once. "and" only continues a run after a scale
+        word, as in "one hundred and five"; "five and six" stays three tokens.
+        """
+        scales = {'hundred', 'thousand', 'million', 'billion'}
+        result, run = [], []
+
+        def flush():
+            trailing = []
+            while run and run[-1].lower() == 'and':
+                trailing.insert(0, run.pop())
+            # w2n reads a lone "point" as 0 ("what's the point" is not math)
+            if run and any(t.lower() != 'point' for t in run):
+                try:
+                    result.append(str(w2n.word_to_num(' '.join(run))))
+                except ValueError:
+                    result.extend(run)
+            else:
+                result.extend(run)
+            result.extend(trailing)
+            run.clear()
+
+        for token in tokens:
+            continues_number = (token.lower() == 'and'
+                                and any(t.lower() in scales for t in run))
+            if self._is_number_word(token) or continues_number:
+                run.append(token)
+            else:
+                flush()
+                result.append(token)
+        flush()
+        return result
+
     def clean_input(self, user_input):
         """Clean up the input to remove unnecessary parts like question words and punctuation."""
         user_input = re.sub(
@@ -104,7 +146,11 @@ class MathOptimizer:
     def recognize_math(self, user_input):
         """Recognize a math expression by looking for numbers and operators."""
         math_pattern = (
-            r'(\d+|\w+)\s*(\+|\-|\*|\/|\bplus\b|\bminus\b|\btimes\b|\bdivided\b|\bto\s+the\s+power\s+of\b|\^)' # pylint: disable=line-too-long
+            r'(\d+|\w+)\s*'
+            r'(\+|\-|\*|\/|\^'
+            r'|\bplus\b|\bminus\b|\btimes\b|\bmultiplied\s+by\b|\bdivided\b|\bover\b'
+            r'|\bto\s+the\s+power\s+of\b'
+            r'|(?<![a-z])x(?![a-z]))'  # "3 x 4" and "3x4", but not the x in "box"
             r'\s*(\d+|\w+)'
         )
         return bool(re.search(math_pattern, user_input, re.IGNORECASE))
@@ -112,19 +158,19 @@ class MathOptimizer:
     def convert_ops(self, user_input):
         """Convert word-based operators (e.g., 'plus') to mathematical symbols (e.g., '+')."""
         for word, op in self.word_to_operator.items():
-            user_input = user_input.replace(word, op)
+            if word == '^':
+                user_input = user_input.replace(word, op)
+            else:
+                # Whole words only: a plain replace turned "box" into "bo*".
+                user_input = re.sub(rf'(?<![a-z]){re.escape(word)}(?![a-z])', op,
+                                    user_input, flags=re.IGNORECASE)
         return user_input
 
     def solve_math(self, user_input):
         """Solve the mathematical expression."""
         user_input = self.clean_input(user_input)  # Step 1: Clean the input
-        input_parts = user_input.split()
-
-        # Step 2: Handle word-based numbers and operators
-        for i, part in enumerate(input_parts):
-            number = self.convert_number(part)
-            if number is not None:
-                input_parts[i] = str(number)
+        # Step 2: Turn number words ("twenty five") into digits
+        input_parts = self.convert_numbers(user_input.split())
 
         user_input = " ".join(input_parts)  # Step 3: Reconstruct the input
         user_input = self.convert_ops(user_input)  # Step 4: Convert operators

@@ -1,0 +1,82 @@
+"""Tests for MathOptimizer, the local math path that skips the OpenAI call."""
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'application'))
+
+from sustain import MathOptimizer  # noqa: E402  pylint: disable=wrong-import-position
+
+INVALID = "Error: Invalid math expression"
+
+
+@pytest.fixture(name="math_optimizer")
+def fixture_math_optimizer():
+    return MathOptimizer()
+
+
+@pytest.mark.parametrize("question, answer", [
+    ("what is 2 plus 2", 4),
+    ("what is 9 minus 3?", 6),
+    ("what's 3 times 3", 9),
+    ("10 divided by 4", 2.5),
+    ("2 to the power of 10", 1024),
+    ("1.5 times 2", 3.0),
+    # Operators that were in the conversion table but never recognized
+    ("6 over 3", 2.0),
+    ("what is 5 multiplied by 4", 20),
+    ("3 x 4", 12),
+    ("3x4", 12),
+    ("what is 2 x 3 x 4", 24),
+    # Number words, including ones that span several words
+    ("two plus two", 4),
+    ("what is seven times eight", 56),
+    ("fifteen over three", 5.0),
+    ("twenty five plus five", 30),
+    ("twenty-five minus five", 20),
+    ("one hundred and five plus five", 110),
+    ("three point five times two", 7.0),
+])
+def test_word_problems_are_answered_locally(math_optimizer, question, answer):
+    assert math_optimizer.recognize_math(question)
+    assert math_optimizer.solve_math(question) == answer
+
+
+@pytest.mark.parametrize("text", [
+    "state-of-the-art",
+    "the box is 3 x 4 feet",
+    "what is x plus 2",
+    "what's the point of 2 plus 2",
+])
+def test_text_that_only_looks_like_math_is_left_to_the_api(math_optimizer, text):
+    # recognize_math may say yes, but solve_math must not produce a number:
+    # SUSTAIN.answer_math sends INVALID results to the API instead.
+    if math_optimizer.recognize_math(text):
+        assert math_optimizer.solve_math(text) == INVALID
+
+
+@pytest.mark.parametrize("text", [
+    "explain machine learning",
+    "which one is bigger",
+    "tell me about the xbox",
+])
+def test_plain_text_is_not_recognized(math_optimizer, text):
+    assert not math_optimizer.recognize_math(text)
+
+
+def test_x_inside_words_is_not_an_operator(math_optimizer):
+    assert math_optimizer.convert_ops("box 3 x 4") == "box 3 * 4"
+
+
+def test_division_by_zero_is_reported(math_optimizer):
+    assert math_optimizer.solve_math("what is 100 divided by 0") == "Error: division by zero"
+
+
+def test_number_runs(math_optimizer):
+    convert = math_optimizer.convert_numbers
+    assert convert("twenty five plus five".split()) == ["25", "plus", "5"]
+    assert convert("one hundred and five".split()) == ["105"]
+    assert convert("five and six".split()) == ["5", "and", "6"]
+    assert convert("the point".split()) == ["the", "point"]
+    assert convert("three point five".split()) == ["3.5"]
