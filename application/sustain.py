@@ -73,6 +73,8 @@ class MathOptimizer:
     TENS = {'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty',
             'ninety'}
     SCALES = {'hundred', 'thousand', 'million', 'billion'}
+    # w2n splits a number at these, largest first
+    LARGE_SCALES = ('billion', 'million', 'thousand')
 
     def __init__(self):
         # Initialize word-to-operator mappings
@@ -117,26 +119,60 @@ class MathOptimizer:
         return True
 
     @classmethod
+    def _below_hundred(cls, words):
+        """"five", "nineteen", "twenty", "twenty five"."""
+        if len(words) == 1:
+            return words[0] in cls.UNITS | cls.TEENS | cls.TENS
+        return (len(words) == 2 and words[0] in cls.TENS
+                and words[1] in cls.UNITS)
+
+    @classmethod
+    def _below_thousand(cls, words):
+        """A group w2n reads correctly: "five", "nineteen hundred and five".
+
+        w2n multiplies "hundred" by one word and adds everything else, so
+        "twenty five hundred" comes out as 200, "one hundred hundred" as 200
+        and "hundred five" as 500: require one word before "hundred" and
+        at most a number below 100 after it.
+        """
+        if 'hundred' not in words:
+            return cls._below_hundred(words)
+        i = words.index('hundred')
+        head, tail = words[:i], words[i + 1:]
+        return (len(head) == 1 and cls._below_hundred(head)
+                and (not tail or cls._below_hundred(tail)))
+
+    @classmethod
     def _reads_as_one_number(cls, words):
-        """Whether number words name a single number.
+        """Whether number words name a single number that w2n reads correctly.
 
         w2n adds up whatever it is given ("five two" -> 7, "nineteen eighty
-        four" -> 1524), so check the order first: a unit or teen can only be
-        followed by a scale word, a tens word by a unit or a scale word, and
-        only units may follow "point".
+        four" -> 1524) and raises IndexError for a scale word with nothing
+        before it ("one million thousand"). So check the shape first: groups
+        below a thousand, each followed by a smaller scale word than the one
+        before, and only units after "point".
         """
         words = [w for w in words if w != 'and']
         if 'point' in words:
             i = words.index('point')
             decimals = words[i + 1:]
             return (bool(decimals) and all(w in cls.UNITS for w in decimals)
-                    and cls._reads_as_one_number(words[:i]))
-        for prev, word in zip(words, words[1:]):
-            if prev in cls.UNITS | cls.TEENS and word not in cls.SCALES:
-                return False
-            if prev in cls.TENS and word not in cls.UNITS | cls.SCALES:
-                return False
-        return True
+                    and (i == 0 or cls._reads_as_one_number(words[:i])))
+        if len(words) == 1:
+            return True  # any one number word, "thousand" included
+        scales = 0
+        for scale in cls.LARGE_SCALES:
+            if scale in words:
+                i = words.index(scale)
+                if not cls._below_thousand(words[:i]):
+                    return False
+                scales += 1
+                words = words[i + 1:]
+        if not words:
+            # Ending on a smaller scale word makes w2n count it twice:
+            # "one million five thousand" -> 1006005
+            return scales == 1
+        return cls._below_thousand(words)
 
     @classmethod
     def _split_signs(cls, tokens):
@@ -177,7 +213,8 @@ class MathOptimizer:
                     and self._reads_as_one_number(words)):
                 try:
                     result.append(str(w2n.word_to_num(' '.join(run))))
-                except ValueError:
+                except (ValueError, IndexError):
+                    # w2n raises IndexError on some malformed input
                     result.extend(run)
             else:
                 result.extend(run)
