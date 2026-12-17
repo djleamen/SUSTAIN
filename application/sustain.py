@@ -123,6 +123,10 @@ class MathOptimizer:
                                 and any(t.lower() in scales for t in run))
             if self._is_number_word(token) or continues_number:
                 run.append(token)
+            elif token.isdecimal():
+                # Normalize digits ("007" -> "7"); Python rejects leading zeros
+                flush()
+                result.append(str(int(token)))
             else:
                 flush()
                 result.append(token)

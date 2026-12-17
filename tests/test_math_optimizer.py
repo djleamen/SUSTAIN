@@ -37,6 +37,9 @@ def fixture_math_optimizer():
     ("twenty-five minus five", 20),
     ("one hundred and five plus five", 110),
     ("three point five times two", 7.0),
+    # Digits with leading zeros are normalized, as before
+    ("007 plus 3", 10),
+    ("what is 010 times 2", 20),
 ])
 def test_word_problems_are_answered_locally(math_optimizer, question, answer):
     assert math_optimizer.recognize_math(question)
