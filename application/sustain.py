@@ -111,6 +111,13 @@ class MathOptimizer:
     SIGN_OFF_WORDS = frozenset({'thanks', 'thx', 'ty', 'ta', 'cheers', 'please', 'pls', 'plz',
                                 'luv', 'love', 'mate', 'hun', 'babe'})
     KISSES = re.compile(r'x+|(?:xo)+x?', re.IGNORECASE)
+    QUESTION_START = re.compile(r"^(what is|what['\u2019]s|whats|please|can you|please tell me)\s*",
+                                re.IGNORECASE)
+    # ×, ÷ and the minus sign (−), as typed on phones or pasted, read as * / -
+    TYPED_OPERATORS = str.maketrans({'\u2212': '-', '\u00d7': '*', '\u00f7': '/'})
+    # "?" anywhere; a comma before a space or the end ("1,000" and "1,5" are
+    # left for the API); "!" after a word ("3!" is a factorial)
+    QUESTION_PUNCTUATION = re.compile(r'\?|,(?=\s|$)|(?<=[a-z])!', re.IGNORECASE | re.ASCII)
 
     # --------------------------------------------------------- number words
 
@@ -301,19 +308,23 @@ class MathOptimizer:
     # ---------------------------------------------------------------- input
 
     def clean_input(self, user_input):
-        """Clean up the input to remove unnecessary parts like question words and punctuation."""
-        user_input = re.sub(
-            r'^(what is|what\'s|whats|please|can you|please tell me)\s*',
-            '',
-            user_input,
-            flags=re.IGNORECASE
-        )
-        user_input = re.sub(r'[^\w\s\+\-\*/\^\(\)\.]', '',
-                            user_input)  # Remove invalid characters
+        """Drop question words, question punctuation and sign-offs.
+
+        Question punctuation becomes a space rather than vanishing, so the
+        digits either side stay apart ("2?3" is not 23). Every other symbol is
+        left for the tokenizer, which sends the question to the API: "6 over
+        3%", "[2+3]*4", "√9 plus 1" and "1 + 2x = 7" mean something else
+        without it.
+        """
+        user_input = self.QUESTION_START.sub('', user_input)
+        user_input = user_input.translate(self.TYPED_OPERATORS)
+        user_input = self.QUESTION_PUNCTUATION.sub(' ', user_input)
         user_input = ' '.join(user_input.split())  # Remove excessive spaces
         # Drop sign-offs and a sentence-ending period ("2 plus 2. thanks x").
         # Any other period stays, so "1..2" is still invalid rather than 1.2.
-        return self._remove_sign_offs(user_input)
+        user_input = self._remove_sign_offs(user_input)
+        # An "=" at the end asks for the answer: "2 + 2 =" and "2+2=?"
+        return re.sub(r' ?=$', '', user_input)
 
     def _remove_sign_offs(self, text):
         """Drop sign-offs and periods from the end, a word at a time."""

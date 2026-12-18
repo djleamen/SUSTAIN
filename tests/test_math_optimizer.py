@@ -219,6 +219,31 @@ def test_division_by_zero_is_reported(math_optimizer):
     assert math_optimizer.solve_math("0 to the power of -1") == "Error: division by zero"
 
 
+@pytest.mark.parametrize("question, answer", [
+    ("\u22126 over 3", -2),  # a minus sign, not a hyphen
+    ("6\u00d77 over 2", 21),
+    ("6 \u00f7 3", 2),
+    ("10 \u2212 4 \u00d7 2", 2),
+    ("2+2=", 4),
+    ("2 + 2 = ?", 4),
+    ("what's 2 plus 2, thanks!", 4),
+    ("What\u2019s 2+2?", 4),  # a phone's curly apostrophe
+    ("6 over 3, thanks", 2),
+])
+def test_typed_operators_and_question_punctuation(math_optimizer, question, answer):
+    assert math_optimizer.solve_math(question) == answer
+
+
+@pytest.mark.parametrize("question", [
+    # These used to be deleted, which changed the question: "6×7 over 2" was
+    # 67 over 2, "[2+3]*4" was 14 and "1 + 2x = 7" was 15
+    "6 over 3%", "1 + 2x = 7", "2 plus 2 = 5", "[2+3]*4", "{2+3}*4", "\u221a9 plus 1", "2\u00b2 plus 1",
+    "1,000 plus 1", "1,5 plus 1", "3! plus 1", "2 plus 2!", "$5 plus 3", "5\u20133", "2?3", '"2+2"',
+])
+def test_unknown_symbols_go_to_the_api(math_optimizer, question):
+    assert math_optimizer.solve_math(question) == INVALID
+
+
 @pytest.mark.parametrize("question", [
     "1 divided by 0 plus",
     "1 divided by 0 plus 2x - 3",
