@@ -118,9 +118,22 @@ class MathOptimizer:
     # A typed minus sign is always a minus, never a hyphen, so it gets a space
     # before it: "twenty−five" is 20 - 5, and "2^−1" stays 2^ -1
     TYPED_OPERATORS = str.maketrans({'\u2212': ' -', '\u00d7': '*', '\u00f7': '/'})
-    # "?" anywhere, and a comma before a space or the end ("1,000" and "1,5"
-    # are left for the API)
-    QUESTION_PUNCTUATION = re.compile(r'\?|,(?=\s|$)')
+    # A comma before a space or the end ("1,000" and "1,5" are left for the API)
+    QUESTION_PUNCTUATION = re.compile(r',(?=\s|$)')
+    # A digit or a word, to find where the last number in a question ends
+    DIGIT_OR_WORD = re.compile(r'\d|[a-z]+', re.IGNORECASE | re.ASCII)
+
+    @classmethod
+    def _drop_final_question_marks(cls, text):
+        """Drop "?" after the last number: it ends the question ("6 x 7? ta
+        luv x", "2 + 2 = ?"). One before it may stand for a number ("2+?+3"),
+        so it is kept, and the question goes to the API."""
+        end = 0
+        for match in cls.DIGIT_OR_WORD.finditer(text):
+            token = match.group()
+            if token.isdigit() or cls._word_value(token.lower()) is not None:
+                end = match.end()
+        return text[:end] + text[end:].replace('?', ' ')
 
     @classmethod
     def _drop_exclamations(cls, text):
@@ -338,14 +351,14 @@ class MathOptimizer:
         """Drop question words, question punctuation and sign-offs.
 
         Question punctuation becomes a space rather than vanishing, so the
-        digits either side stay apart ("2?3" is not 23). Every other symbol is
+        words either side stay apart ("thanks,mate"). Every other symbol is
         left for the tokenizer, which sends the question to the API: "6 over
         3%", "[2+3]*4", "√9 plus 1" and "1 + 2x = 7" mean something else
         without it.
         """
         user_input = self.QUESTION_START.sub('', user_input)
         user_input = user_input.translate(self.TYPED_OPERATORS)
-        user_input = self.QUESTION_PUNCTUATION.sub(' ', user_input)
+        user_input = self._drop_final_question_marks(self.QUESTION_PUNCTUATION.sub(' ', user_input))
         user_input = self._drop_exclamations(user_input)
         user_input = ' '.join(user_input.split())  # Remove excessive spaces
         # Drop sign-offs and a sentence-ending period ("2 plus 2. thanks x").
