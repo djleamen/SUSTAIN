@@ -229,9 +229,20 @@ def test_division_by_zero_is_reported(math_optimizer):
     ("what's 2 plus 2, thanks!", 4),
     ("What\u2019s 2+2?", 4),  # a phone's curly apostrophe
     ("6 over 3, thanks", 2),
+    ("twenty\u2212five plus one", 16),  # the minus sign is not a hyphen
+    ("6\u00d77", 42),
+    ("2^\u22121", 0.5),
+    ("6\u00d7\u22122", -12),
+    ("5\u2212\u22123", 8),
 ])
 def test_typed_operators_and_question_punctuation(math_optimizer, question, answer):
+    # The app asks recognize_math first, so it has to see these as sums too
+    assert math_optimizer.recognize_math(question)
     assert math_optimizer.solve_math(question) == answer
+
+
+def test_a_hyphen_still_joins_number_words(math_optimizer):
+    assert math_optimizer.solve_math("twenty-five plus one") == 26
 
 
 @pytest.mark.parametrize("question", [

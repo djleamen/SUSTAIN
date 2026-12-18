@@ -113,8 +113,10 @@ class MathOptimizer:
     KISSES = re.compile(r'x+|(?:xo)+x?', re.IGNORECASE)
     QUESTION_START = re.compile(r"^(what is|what['\u2019]s|whats|please|can you|please tell me)\s*",
                                 re.IGNORECASE)
-    # ×, ÷ and the minus sign (−), as typed on phones or pasted, read as * / -
-    TYPED_OPERATORS = str.maketrans({'\u2212': '-', '\u00d7': '*', '\u00f7': '/'})
+    # ×, ÷ and the minus sign (−), as typed on phones or pasted, read as * / -.
+    # A typed minus sign is always a minus, never a hyphen, so it gets a space
+    # before it: "twenty−five" is 20 - 5, and "2^−1" stays 2^ -1
+    TYPED_OPERATORS = str.maketrans({'\u2212': ' -', '\u00d7': '*', '\u00f7': '/'})
     # "?" anywhere; a comma before a space or the end ("1,000" and "1,5" are
     # left for the API); "!" after a word ("3!" is a factorial)
     QUESTION_PUNCTUATION = re.compile(r'\?|,(?=\s|$)|(?<=[a-z])!', re.IGNORECASE | re.ASCII)
@@ -339,19 +341,24 @@ class MathOptimizer:
                 break
         return ' '.join(words)
 
+    # One character on each side of the operator; the right operand may
+    # start with a sign, "(" or "." ("2 plus -3", "2 times (3)", "2 + .5")
+    MATH_PATTERN = re.compile(
+        r'[\w).]\s*'
+        r'(\*\*|[+\-*/^]'
+        r'|\bplus\b|\bminus\b|\btimes\b|\bmultiplied\s+by\b|\bdivided\b|\bover\b'
+        r'|\bto\s+the\s+power\s+of\b'
+        r'|(?<![a-z])x(?![a-z]))'  # "3 x 4" and "3x4", but not the x in "box"
+        r'\s*[-+(.]{0,3}\w',
+        re.IGNORECASE,
+    )
+
     def recognize_math(self, user_input):
-        """Whether the input looks like a sum at all; solve_math decides if it is one."""
-        # One character on each side of the operator; the right operand may
-        # start with a sign, "(" or "." ("2 plus -3", "2 times (3)", "2 + .5")
-        math_pattern = (
-            r'[\w).]\s*'
-            r'(\*\*|[+\-*/^]'
-            r'|\bplus\b|\bminus\b|\btimes\b|\bmultiplied\s+by\b|\bdivided\b|\bover\b'
-            r'|\bto\s+the\s+power\s+of\b'
-            r'|(?<![a-z])x(?![a-z]))'  # "3 x 4" and "3x4", but not the x in "box"
-            r'\s*[-+(.]{0,3}\w'
-        )
-        return bool(re.search(math_pattern, user_input, re.IGNORECASE))
+        """Whether the input looks like a sum at all; solve_math decides if it is one.
+
+        It reads the cleaned input, as solve_math does, so "6×7" counts.
+        """
+        return bool(self.MATH_PATTERN.search(self.clean_input(user_input)))
 
     def solve_math(self, user_input):
         """Solve the mathematical expression in the user input.
@@ -362,7 +369,7 @@ class MathOptimizer:
         """
         user_input = self.clean_input(user_input)
         # What a sign-off leaves must still be a sum: "what's 6 x thanks" is not 6
-        if not self.recognize_math(user_input):
+        if not self.MATH_PATTERN.search(user_input):
             return self.INVALID
         try:
             value = _Parser(self._tokenize(user_input), self).evaluate()
