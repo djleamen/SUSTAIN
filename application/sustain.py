@@ -8,6 +8,7 @@ before sending the input to the OpenAI API.
 import logging
 import os
 import re
+import string
 from fractions import Fraction
 
 from openai import OpenAI, APIError, APIConnectionError, RateLimitError, AuthenticationError
@@ -120,16 +121,22 @@ class MathOptimizer:
     # "?" anywhere, and a comma before a space or the end ("1,000" and "1,5"
     # are left for the API)
     QUESTION_PUNCTUATION = re.compile(r'\?|,(?=\s|$)')
-    # "!" after a word that is not a number ("thanks!"). After a number, in
-    # digits or words, it is a factorial ("3!", "four!"), which goes to the API.
-    # The lookbehind starts a match only at the start of a word, so a long run
-    # of letters is read once rather than once per letter
-    EXCLAMATION = re.compile(r'(?<![a-z])([a-z]+)!', re.IGNORECASE | re.ASCII)
 
     @classmethod
-    def _drop_exclamation(cls, match):
-        word = match.group(1)
-        return match.group(0) if cls._word_value(word.lower()) is not None else word + ' '
+    def _drop_exclamations(cls, text):
+        """Drop "!" after a word that is not a number ("thanks!").
+
+        After a number, in digits or words, it is a factorial ("3!", "four!"),
+        which is kept so the question goes to the API. Each piece is read
+        once, so a long message takes linear time.
+        """
+        pieces = text.split('!')
+        kept = [pieces[0]]
+        for before, piece in zip(pieces, pieces[1:]):
+            word = before[len(before.rstrip(string.ascii_letters)):]
+            factorial = not word or cls._word_value(word.lower()) is not None
+            kept.append(('!' if factorial else ' ') + piece)
+        return ''.join(kept)
 
     # --------------------------------------------------------- number words
 
@@ -182,6 +189,15 @@ class MathOptimizer:
         return whole + Fraction(int(digits), 10 ** len(digits))
 
     @classmethod
+    def _well_placed(cls, words):
+        """"and" only after a scale word, and zero only on its own: "twenty
+        zero" and "zero hundred" are not numbers."""
+        if 'zero' in words and len(words) > 1:
+            return False
+        return not any(w == 'and' and (i == 0 or words[i - 1] not in cls.SCALES)
+                       for i, w in enumerate(words))
+
+    @classmethod
     def words_to_number(cls, words):
         """The value of number words that name a single number, or None.
 
@@ -197,14 +213,11 @@ class MathOptimizer:
             return None
         if 'point' in words:
             return cls._decimal_words_to_number(words)
-        if any(w == 'and' and (i == 0 or words[i - 1] not in cls.SCALES)
-               for i, w in enumerate(words)):
+        if not cls._well_placed(words):
             return None
         words = [w for w in words if w != 'and']
         if len(words) == 1:
             return Fraction(cls._word_value(words[0]))  # "thousand" too
-        if 'zero' in words:
-            return None  # "twenty zero" and "zero hundred" are not numbers
         total = 0
         for scale in cls.LARGE_SCALES:
             if scale in words:
@@ -333,7 +346,7 @@ class MathOptimizer:
         user_input = self.QUESTION_START.sub('', user_input)
         user_input = user_input.translate(self.TYPED_OPERATORS)
         user_input = self.QUESTION_PUNCTUATION.sub(' ', user_input)
-        user_input = self.EXCLAMATION.sub(self._drop_exclamation, user_input)
+        user_input = self._drop_exclamations(user_input)
         user_input = ' '.join(user_input.split())  # Remove excessive spaces
         # Drop sign-offs and a sentence-ending period ("2 plus 2. thanks x").
         # Any other period stays, so "1..2" is still invalid rather than 1.2.
