@@ -36,8 +36,14 @@ def fixture_math_optimizer():
     ("1.0x2", 2.0),
     # Sign-offs at the end are dropped
     ("what's 6 x 7? ta luv x", 42),
-    ("2 plus 2 x", 4),
+    ("2 plus 2. x", 4),
+    ("two plus two. x", 4),
+    ("2 plus 2, x", 4),
+    ("6 x 7? x", 42),
+    ("2 plus 2 thanks x", 4),
     ("2 plus 2 xx", 4),
+    ("2 plus 2 thanks...", 4),
+    ("0 + 0.999.", 0.999),
     ("what is 10 over 4 please", 2.5),
     ("5 minus 3. cheers mate xoxo", 2),
     ("two plus two thank you", 4),
@@ -198,7 +204,9 @@ def test_very_long_chains_go_to_the_api(math_optimizer):
 
 def test_long_sign_offs_are_stripped_in_one_pass(math_optimizer):
     # One word at a time over the whole message took over a minute for this
-    assert math_optimizer.solve_math("2 plus 2" + " x" * 30000) == 4
+    assert math_optimizer.solve_math("2 plus 2." + " x" * 30000) == 4
+    # Without the period the first "x" may be algebra ("2 plus 2 x")
+    assert math_optimizer.solve_math("2 plus 2" + " x" * 30000) == INVALID
 
 
 def test_x_inside_words_is_not_an_operator(math_optimizer):
@@ -265,6 +273,9 @@ def test_the_chat_answers_typed_operators_itself(question, answer):
     "one plus four!", "2 plus eleven!", "FOUR! plus 1",  # a factorial after a number word
     "twenty zero plus one", "zero hundred plus one", "one thousand zero plus one",  # not numbers
     "2+?+3", "2 plus ? plus 3", "2 times ? minus 3",  # a "?" may stand for a number
+    "0 + 0.999...", "0 + 0.999...?", "1 divided by 3 = 0.333...", "2 plus 2...",  # may repeat
+    # A lone "x" right after a number may be algebra, not a kiss
+    "10 - 2 x", "3 + 2 x", "what is 6 x 7 x", "(2+3) x", "two plus two x", "one plus twenty-five x",
     "$5 plus 3", "5\u20133", "2?3", '"2+2"',
 ])
 def test_unknown_symbols_go_to_the_api(math_optimizer, question):

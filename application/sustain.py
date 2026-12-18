@@ -133,7 +133,7 @@ class MathOptimizer:
             token = match.group()
             if token.isdigit() or cls._word_value(token.lower()) is not None:
                 end = match.end()
-        return text[:end] + text[end:].replace('?', ' ')
+        return text[:end] + text[end:].replace('?', ' , ')
 
     @classmethod
     def _drop_exclamations(cls, text):
@@ -350,35 +350,58 @@ class MathOptimizer:
     def clean_input(self, user_input):
         """Drop question words, question punctuation and sign-offs.
 
-        Question punctuation becomes a space rather than vanishing, so the
-        words either side stay apart ("thanks,mate"). Every other symbol is
-        left for the tokenizer, which sends the question to the API: "6 over
-        3%", "[2+3]*4", "√9 plus 1" and "1 + 2x = 7" mean something else
-        without it.
+        Question punctuation becomes a "," word rather than vanishing, so
+        the words either side stay apart, and _remove_sign_offs can tell a
+        kiss after it ("6 x 7? x") from algebra ("10 - 2 x"). Every other
+        symbol is left for the tokenizer, which sends the question to the
+        API: "6 over 3%", "[2+3]*4", "√9 plus 1" and "1 + 2x = 7" mean
+        something else without it.
         """
         user_input = self.QUESTION_START.sub('', user_input)
         user_input = user_input.translate(self.TYPED_OPERATORS)
-        user_input = self._drop_final_question_marks(self.QUESTION_PUNCTUATION.sub(' ', user_input))
+        user_input = self._drop_final_question_marks(self.QUESTION_PUNCTUATION.sub(' , ', user_input))
         user_input = self._drop_exclamations(user_input)
         user_input = ' '.join(user_input.split())  # Remove excessive spaces
         # Drop sign-offs and a sentence-ending period ("2 plus 2. thanks x").
-        # Any other period stays, so "1..2" is still invalid rather than 1.2.
+        # Any other period stays, so "1..2" and "0.999..." go to the API.
         user_input = self._remove_sign_offs(user_input)
         # An "=" at the end asks for the answer: "2 + 2 =" and "2+2=?"
         return re.sub(r' ?=$', '', user_input)
 
+    @classmethod
+    def _ends_in_number(cls, word):
+        """Whether a word ends in a number: "7", "(2+3)", "two", "twenty-five"."""
+        if word[-1:] in set(string.digits + ')'):
+            return True
+        letters = word[len(word.rstrip(string.ascii_letters)):]
+        return cls._word_value(letters.lower()) is not None
+
+    def _is_sign_off(self, words, bare):
+        """A lone "x" right after a number may be algebra ("10 - 2 x"), so it
+        is a kiss only after punctuation or another sign-off ("6 x 7? x")."""
+        if bare.lower() == 'x':
+            return len(words) < 2 or not self._ends_in_number(words[-2])
+        return bare.lower() in self.SIGN_OFF_WORDS or bool(self.KISSES.fullmatch(bare))
+
     def _remove_sign_offs(self, text):
-        """Drop sign-offs and periods from the end, a word at a time."""
+        """Drop sign-offs, question punctuation (the "," words clean_input
+        leaves) and a sentence-ending period from the end, a word at a time."""
         words = text.split(' ')
         while words:
-            last = words[-1] = words[-1].rstrip('.')
-            if not last or last.lower() in self.SIGN_OFF_WORDS or self.KISSES.fullmatch(last):
+            word = words[-1]
+            bare = word.rstrip('.')
+            if word in (',', '.') or (bare and self._is_sign_off(words, bare)):
                 words.pop()
-            elif len(words) > 1 and f'{words[-2]} {last}'.lower() == 'thank you':
+            elif len(words) > 1 and f'{words[-2]} {bare}'.lower() == 'thank you':
                 del words[-2:]
             else:
+                # One period ends the sentence. More may mark a repeating
+                # decimal ("0 + 0.999..." is 1), so they stay and the question
+                # goes to the API.
+                if word.endswith('.') and not word.endswith('..'):
+                    words[-1] = word[:-1]
                 break
-        return ' '.join(words)
+        return ' '.join(word for word in words if word != ',')
 
     # One character on each side of the operator; the right operand may
     # start with a sign, "(" or "." ("2 plus -3", "2 times (3)", "2 + .5")
