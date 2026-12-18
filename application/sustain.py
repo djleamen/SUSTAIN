@@ -5,16 +5,13 @@ user input by removing unnecessary phrases and converting words to contractions
 before sending the input to the OpenAI API.
 """
 
-import ast
 import logging
-import math
-import operator
 import os
 import re
+from fractions import Fraction
 
 from openai import OpenAI, APIError, APIConnectionError, RateLimitError, AuthenticationError
 import tiktoken
-from word2number import w2n
 
 # Configure logging
 logging.basicConfig(
@@ -58,192 +55,241 @@ class OpenAIClient:
         return f"Error: {str(error)}"
 
 
-class _Sign(str):
-    """A minus sign that was written against its number, as in "-two"."""
-
-
 class MathOptimizer:
-    '''Optimize mathematical expressions to avoid using AI.'''
+    """Answer simple arithmetic locally, so it doesn't cost an API call.
 
-    # Answers longer than this are refused before they are worked out:
+    A question is read in three steps:
+      1. clean_input drops "what is", punctuation and sign-offs ("thanks x").
+      2. _tokenize turns the rest into numbers, operators and brackets.
+         Digits and number words ("twenty-five", "three point five") both
+         become exact fractions.
+      3. _Parser works out the value with those fractions, so 0.1 + 0.2 is
+         exactly 0.3 and 1.1 ** 3 is exactly 1.331. The answer is rounded
+         once, at the end, for display.
+    Anything that doesn't fit, such as "2x + 3" or "box plus 2", or that has
+    no exact answer, such as 2 ** 0.5, gives INVALID, and SUSTAIN.answer_math
+    asks the API instead: a wrong answer would be shown as fact, while an API
+    call only costs a few tokens.
+    """
+
+    INVALID = "Error: Invalid math expression"
+    TOO_LARGE = "Error: number too large to compute"
+
+    # Whole-number answers are shown digit for digit up to this many digits:
     # "9^9^9" has ~370 million digits and would freeze the app for hours.
     MAX_RESULT_DIGITS = 1000
+    MAX_BITS = 20000  # in a numerator and denominator along the way
+    MAX_TOKENS = 200  # longer questions go to the API
+    MAX_NUMBER_WORDS = 40  # the most words one number is looked for in
 
-    # Number words by role, for checking that a run names one number
-    UNITS = {'zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven',
-             'eight', 'nine'}
-    TEENS = {'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen',
-             'sixteen', 'seventeen', 'eighteen', 'nineteen'}
-    TENS = {'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty',
-            'ninety'}
-    SCALES = {'hundred', 'thousand', 'million', 'billion'}
-    # w2n splits a number at these, largest first
+    # Number words by role, for checking that a run of words names one number
+    UNITS = {'zero': 0, 'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5,
+             'six': 6, 'seven': 7, 'eight': 8, 'nine': 9}
+    TEENS = {'ten': 10, 'eleven': 11, 'twelve': 12, 'thirteen': 13,
+             'fourteen': 14, 'fifteen': 15, 'sixteen': 16, 'seventeen': 17,
+             'eighteen': 18, 'nineteen': 19}
+    TENS = {'twenty': 20, 'thirty': 30, 'forty': 40, 'fifty': 50, 'sixty': 60,
+            'seventy': 70, 'eighty': 80, 'ninety': 90}
+    SCALES = {'hundred': 100, 'thousand': 10 ** 3, 'million': 10 ** 6,
+              'billion': 10 ** 9}
+    # A number splits into groups at these, largest first
     LARGE_SCALES = ('billion', 'million', 'thousand')
-    # An "x" right after a number or ")" and right before one
-    TIMES_X = re.compile(r'([\d)])(\s*)x(\s*)(?=-?[\d(.])', re.IGNORECASE)
+
+    # Operator words, and the operator each one means
+    OPERATOR_WORDS = {'plus': '+', 'minus': '-', 'times': '*', 'over': '/',
+                      'x': '*'}
+    # Operators of more than one word, tried where their first word starts
+    OPERATOR_PHRASES = (
+        (re.compile(r'multiplied by\b', re.IGNORECASE | re.ASCII), '*'),
+        (re.compile(r'divided by\b', re.IGNORECASE | re.ASCII), '/'),
+        (re.compile(r'to the power of\b', re.IGNORECASE | re.ASCII), '^'),
+    )
+    DECIMAL = re.compile(r'[0-9]+(?:\.[0-9]+)?|\.[0-9]+')
+    WORD = re.compile(r'[a-z]+', re.IGNORECASE | re.ASCII)
+
     # Sign-offs at the end of a message: "what's 6 x 7? ta luv x" asks 6 x 7
     SIGN_OFF_WORDS = frozenset({'thanks', 'thx', 'ty', 'ta', 'cheers', 'please', 'pls', 'plz',
                                 'luv', 'love', 'mate', 'hun', 'babe'})
     KISSES = re.compile(r'x+|(?:xo)+x?', re.IGNORECASE)
 
-    def __init__(self):
-        # Initialize word-to-operator mappings
-        self.word_to_operator = {
-            'plus': '+',
-            'minus': '-',
-            'times': '*',
-            'multiplied by': '*',
-            'x': '*',
-            'X': '*',
-            'divided by': '/',
-            'over': '/',
-            'to the power of': '**',
-            '^': '**'
-        }
-
-    def convert_number(self, user_input):
-        """Convert word-based numbers to numeric values."""
-        try:
-            return w2n.word_to_num(user_input)
-        except ValueError:
-            return user_input  # Return as-is if it's not a valid word-to-number
+    # --------------------------------------------------------- number words
 
     @classmethod
-    def _is_number_word(cls, token):
-        """True for words w2n can read ("five", "hundred", "twenty-five").
+    def _word_value(cls, word):
+        for table in (cls.UNITS, cls.TEENS, cls.TENS, cls.SCALES):
+            if word in table:
+                return table[word]
+        return None
 
-        A hyphen at either end, or two in a row, means it is not one word:
-        "-two" is a minus sign and a number. Inside a hyphenated number,
-        "and" may follow a scale word, as in "one-hundred-and-five".
-        """
-        parts = token.lower().split('-')
-        if not all(parts):
-            return False
-        for i, part in enumerate(parts):
-            if part in w2n.american_number_system:
-                continue
-            if (part == 'and' and i < len(parts) - 1
-                    and any(p in cls.SCALES for p in parts[:i])):
-                continue
-            return False
-        return True
+    @classmethod
+    def _is_number_word(cls, word):
+        return cls._word_value(word) is not None or word in ('point', 'and')
 
     @classmethod
     def _below_hundred(cls, words):
-        """"five", "nineteen", "twenty", "twenty five"."""
+        """"five", "nineteen", "twenty", "twenty five"; None for anything else."""
         if len(words) == 1:
-            return words[0] in cls.UNITS | cls.TEENS | cls.TENS
-        return (len(words) == 2 and words[0] in cls.TENS
-                and words[1] in cls.UNITS)
+            word = words[0]
+            return cls.UNITS.get(word, cls.TEENS.get(word, cls.TENS.get(word)))
+        if len(words) == 2 and words[0] in cls.TENS and words[1] in cls.UNITS:
+            return cls.TENS[words[0]] + cls.UNITS[words[1]]
+        return None
 
     @classmethod
     def _below_thousand(cls, words):
-        """A group w2n reads correctly: "five", "nineteen hundred and five".
-
-        w2n multiplies "hundred" by one word and adds everything else, so
-        "twenty five hundred" comes out as 200, "one hundred hundred" as 200
-        and "hundred five" as 500: require one word before "hundred" and
-        at most a number below 100 after it.
-        """
+        """"five", "nineteen hundred five": one word before "hundred", and at
+        most a number below 100 after it, so "twenty five hundred" is not read
+        as 2500."""
         if 'hundred' not in words:
             return cls._below_hundred(words)
         i = words.index('hundred')
-        head, tail = words[:i], words[i + 1:]
-        return (len(head) == 1 and cls._below_hundred(head)
-                and (not tail or cls._below_hundred(tail)))
+        head = cls._below_hundred(words[:1]) if i == 1 else None
+        tail = 0 if i == len(words) - 1 else cls._below_hundred(words[i + 1:])
+        if head is None or tail is None:
+            return None
+        return head * 100 + tail
 
     @classmethod
-    def _reads_as_one_number(cls, words):
-        """Whether number words name a single number that w2n reads correctly.
+    def _decimal_words_to_number(cls, words):
+        """"three point one four", "point five"; None for anything else."""
+        point = words.index('point')
+        decimals = words[point + 1:]
+        if not decimals or not all(w in cls.UNITS for w in decimals):
+            return None
+        whole = Fraction(0) if point == 0 else cls.words_to_number(words[:point])
+        if whole is None:
+            return None
+        digits = ''.join(str(cls.UNITS[w]) for w in decimals)
+        return whole + Fraction(int(digits), 10 ** len(digits))
 
-        w2n adds up whatever it is given ("five two" -> 7, "nineteen eighty
-        four" -> 1524) and raises IndexError for a scale word with nothing
-        before it ("one million thousand"). So check the shape first: groups
-        below a thousand, each followed by a smaller scale word than the one
-        before, and only units after "point".
+    @classmethod
+    def words_to_number(cls, words):
+        """The value of number words that name a single number, or None.
+
+        "five two" and "nineteen eighty four" are not one number, so they give
+        None rather than a sum: groups below a thousand, each followed by a
+        smaller scale word than the one before, "and" only after a scale word,
+        and only units after "point".
+
+        :param words: Lowercase number words, "and" included.
+        :returns: A Fraction, or None.
         """
-        words = [w for w in words if w != 'and']
+        if not words or words[-1] == 'and':
+            return None
         if 'point' in words:
-            i = words.index('point')
-            decimals = words[i + 1:]
-            return (bool(decimals) and all(w in cls.UNITS for w in decimals)
-                    and (i == 0 or cls._reads_as_one_number(words[:i])))
+            return cls._decimal_words_to_number(words)
+        if any(w == 'and' and (i == 0 or words[i - 1] not in cls.SCALES)
+               for i, w in enumerate(words)):
+            return None
+        words = [w for w in words if w != 'and']
         if len(words) == 1:
-            return True  # any one number word, "thousand" included
-        scales = 0
+            return Fraction(cls._word_value(words[0]))  # "thousand" too
+        total = 0
         for scale in cls.LARGE_SCALES:
             if scale in words:
                 i = words.index(scale)
-                if not cls._below_thousand(words[:i]):
-                    return False
-                scales += 1
+                group = cls._below_thousand(words[:i])
+                if group is None:
+                    return None
+                total += group * cls.SCALES[scale]
                 words = words[i + 1:]
         if not words:
-            # Ending on a smaller scale word makes w2n count it twice:
-            # "one million five thousand" -> 1006005
-            return scales == 1
-        return cls._below_thousand(words)
+            return Fraction(total)
+        rest = cls._below_thousand(words)
+        return None if rest is None else Fraction(total + rest)
 
-    @classmethod
-    def _split_signs(cls, tokens):
-        """Split a leading minus off a number word: "-two" -> "-", "two"."""
-        for token in tokens:
-            if (len(token) > 1 and token[0] == '-'
-                    and cls._is_number_word(token[1:])):
-                yield _Sign('-')
-                yield token[1:]
-            else:
-                yield token
+    # --------------------------------------------------------------- tokens
 
-    @staticmethod
-    def _normalize_digits(token):
-        """Turn "007" into "7": Python rejects integer literals with leading zeros."""
-        try:
-            return str(int(token))
-        except ValueError:
-            # Past Python's 4300-digit limit for int(); the parser rejects it
-            return token
+    def _read_number_words(self, text, start, tokens):
+        """Read a run of number words from start, adding its numbers to tokens.
 
-    def convert_numbers(self, tokens):
-        """Replace each run of number words with its value.
+        The longest number at the start of the run is taken, then the next.
+        Words joined by a hyphen must make one number: "twenty-five" is 25, but
+        "twenty-five-hundred" (2500, or 25 - 100?) and "ten-two" (8, or a
+        score?) give up. Two numbers with only a space between them ("five
+        two") are left side by side, which the parser rejects.
 
-        Converting word by word turns "twenty five" into "20 5"; the whole run
-        has to go to w2n at once. "and" only continues a run after a scale
-        word, as in "one hundred and five"; "five and six" stays three tokens.
+        :returns: Where the run ends.
         """
-        result, run = [], []
-
-        def flush():
-            trailing = []
-            while run and run[-1].lower() == 'and':
-                trailing.insert(0, run.pop())
-            words = ' '.join(run).lower().replace('-', ' ').split()
-            # w2n reads a lone "point" as 0 ("what's the point" is not math)
-            if (any(w != 'point' for w in words)
-                    and self._reads_as_one_number(words)):
-                try:
-                    result.append(str(w2n.word_to_num(' '.join(run))))
-                except (ValueError, IndexError):
-                    # w2n raises IndexError on some malformed input
-                    result.extend(run)
+        words, separators = [], []  # separators[i] comes after words[i]
+        i = start
+        while True:
+            match = self.WORD.match(text, i)
+            if not match or not self._is_number_word(match.group().lower()):
+                break
+            words.append(match.group().lower())
+            i = match.end()
+            if text[i:i + 1] in (' ', '-') and self.WORD.match(text, i + 1):
+                separators.append(text[i])
+                i += 1
             else:
-                result.extend(run)
-            result.extend(trailing)
-            run.clear()
+                break
+        # The loop may have stepped past a separator into a word that isn't a number
+        if len(separators) == len(words):
+            i -= 1
 
-        for token in self._split_signs(tokens):
-            continues_number = (token.lower() == 'and'
-                                and any(t.lower() in self.SCALES for t in run))
-            if self._is_number_word(token) or continues_number:
-                run.append(token)
-            elif token.isdecimal():
-                flush()
-                result.append(self._normalize_digits(token))
+        at = 0
+        while at < len(words):
+            end = min(len(words), at + self.MAX_NUMBER_WORDS)
+            while end > at and self.words_to_number(words[at:end]) is None:
+                end -= 1
+            if end == at:
+                raise SyntaxError(f'Not a number: {words[at]}')
+            tokens.append(('number', self.words_to_number(words[at:end])))
+            if end < len(words) and separators[end - 1] == '-':
+                raise SyntaxError('A hyphen between number words can be read two ways')
+            if len(tokens) > self.MAX_TOKENS:
+                raise SyntaxError('Too long to answer here')
+            at = end
+        return i
+
+    def _read_word(self, text, start, tokens):
+        """An operator word, an operator phrase, or a run of number words."""
+        for phrase, op in self.OPERATOR_PHRASES:
+            match = phrase.match(text, start)
+            if match:
+                tokens.append((op, False))
+                return match.end()
+        match = self.WORD.match(text, start)
+        word = match.group().lower()
+        if word in self.OPERATOR_WORDS:
+            tokens.append((self.OPERATOR_WORDS[word], word == 'x'))
+            return match.end()
+        if self._is_number_word(word):
+            return self._read_number_words(text, start, tokens)
+        raise SyntaxError(f'Not a math word: {word}')
+
+    def _tokenize(self, text):
+        tokens = []
+        i = 0
+        while i < len(text):
+            char = text[i]
+            number = self.DECIMAL.match(text, i)
+            if char == ' ':
+                i += 1
+            elif number:
+                # A lone 0 before an x is a hex number ("0x10"), not 0 times 10
+                if number.group() == '0' and text[number.end():number.end() + 1] in ('x', 'X'):
+                    raise SyntaxError('Hex number')
+                if len(number.group()) > self.MAX_RESULT_DIGITS:
+                    raise SyntaxError('Number too long to answer here')
+                tokens.append(('number', Fraction(number.group())))
+                i = number.end()
+            elif text.startswith('**', i):
+                tokens.append(('^', False))
+                i += 2
+            elif char in '+-*/^()':
+                tokens.append((char, False))
+                i += 1
+            elif char.isascii() and char.isalpha():
+                i = self._read_word(text, i, tokens)
             else:
-                flush()
-                result.append(token)
-        flush()
-        return result
+                raise SyntaxError(f'Unexpected {char!r}')
+            if len(tokens) > self.MAX_TOKENS:
+                raise SyntaxError('Too long to answer here')
+        return tokens
+
+    # ---------------------------------------------------------------- input
 
     def clean_input(self, user_input):
         """Clean up the input to remove unnecessary parts like question words and punctuation."""
@@ -274,7 +320,7 @@ class MathOptimizer:
         return ' '.join(words)
 
     def recognize_math(self, user_input):
-        """Recognize a math expression by looking for numbers and operators."""
+        """Whether the input looks like a sum at all; solve_math decides if it is one."""
         # One character on each side of the operator; the right operand may
         # start with a sign, "(" or "." ("2 plus -3", "2 times (3)", "2 + .5")
         math_pattern = (
@@ -287,133 +333,176 @@ class MathOptimizer:
         )
         return bool(re.search(math_pattern, user_input, re.IGNORECASE))
 
-    def convert_ops(self, user_input):
-        """Convert word-based operators (e.g., 'plus') to mathematical symbols (e.g., '+')."""
-        for word, op in self.word_to_operator.items():
-            if word == '^':
-                user_input = user_input.replace(word, op)
-            elif word not in ('x', 'X'):
-                # Whole words only: a plain replace turned "box" into "bo*".
-                user_input = re.sub(rf'(?<![a-z]){re.escape(word)}(?![a-z])', op,
-                                    user_input, flags=re.IGNORECASE)
-        return self.TIMES_X.sub(self._times_x, user_input)
-
-    @staticmethod
-    def _times_x(match):
-        """"x" multiplies only between two numbers ("3x4", "3 x 4", "(1+2) x 3").
-
-        Not in "2x + 3" or "2x-3", which are algebra, nor in a hex number like
-        "0x10". A minus sign may follow a spaced x or one after a bracket:
-        "10 x -2", "(2)x-3".
-        """
-        digit, spaces, after = match.group(1), match.group(2), match.group(3)
-        negative = match.string[match.end():match.end() + 1] == '-'
-        if negative and not (spaces and after) and digit != ')':
-            return match.group(0)
-        start = match.start()
-        # Only the character before the 0 matters: "0x10" vs "10x5" or "1.0x2"
-        part_of_number = start > 0 and re.match(r'[\w.]', match.string[start - 1])
-        if digit == '0' and not spaces and not part_of_number:
-            return match.group(0)
-        return f'{digit}{spaces}*{after}'
-
     def solve_math(self, user_input):
-        """Solve the mathematical expression."""
-        user_input = self.clean_input(user_input)  # Step 1: Clean the input
+        """Solve the mathematical expression in the user input.
+
+        :returns: The answer as an int or a float; "Error: division by zero" or
+            TOO_LARGE, which are shown as they are; or INVALID when the input
+            can't be answered exactly here and should go to the API.
+        """
+        user_input = self.clean_input(user_input)
         # What a sign-off leaves must still be a sum: "what's 6 x thanks" is not 6
         if not self.recognize_math(user_input):
-            return "Error: Invalid math expression"
-        # Step 2: Turn number words ("twenty five") into digits
-        input_parts = self.convert_numbers(user_input.split())
-
-        # Step 3: Reconstruct the input. A sign stays against its number, so
-        # "ten x -two" reads "10 x -2", as "ten x -2" does.
-        user_input = ''.join(
-            part if i == 0 or isinstance(input_parts[i - 1], _Sign) else f' {part}'
-            for i, part in enumerate(input_parts))
-        user_input = self.convert_ops(user_input)  # Step 4: Convert operators
-
-        # Step 5: Safely evaluate the mathematical expression
+            return self.INVALID
         try:
-            if re.match(r'^[\d+\-*/(). ]+$', user_input):
-                return self._safe_eval(user_input)
-            return "Error: Invalid math expression"
-        except (ZeroDivisionError, OverflowError) as e:
-            # Genuine runtime math errors are reported directly
-            return f"Error: {str(e)}"
-        except (SyntaxError, ValueError, RecursionError):
-            # Parse/validation failure: the input only looked like math, or is
-            # a chain of thousands of operations, deeper than the parser goes
-            return "Error: Invalid math expression"
-
-    def _safe_eval(self, expr):
-        """Safely evaluate mathematical expressions using AST."""
-        try:
-            # Supported operations
-            operators = {
-                ast.Add: operator.add,
-                ast.Sub: operator.sub,
-                ast.Mult: operator.mul,
-                ast.Div: operator.truediv,
-                ast.Pow: operator.pow,
-                ast.USub: operator.neg,
-                ast.UAdd: operator.pos,
-            }
-
-            def _eval(node):
-                # ast.Num was removed in Python 3.14; Constant covers 3.8+
-                if isinstance(node, ast.Constant) and type(node.value) in (int, float):
-                    return node.value
-                elif isinstance(node, ast.BinOp) and type(node.op) in operators:
-                    left, right = _eval(node.left), _eval(node.right)
-                    if isinstance(node.op, ast.Pow) and self._pow_too_large(left, right):
-                        raise OverflowError("number too large to compute")
-                    return operators[type(node.op)](left, right)
-                elif isinstance(node, ast.UnaryOp) and type(node.op) in operators:
-                    return operators[type(node.op)](_eval(node.operand))
-                else:
-                    raise ValueError(f"Unsupported operation: {type(node)}")
-
-            result = _eval(ast.parse(expr, mode='eval').body)
-            # Products of large powers can still outgrow what can be displayed
-            if isinstance(result, int) and abs(result) >= 10 ** self.MAX_RESULT_DIGITS:
-                raise OverflowError("number too large to compute")
-            if isinstance(result, float):
-                if not math.isfinite(result):
-                    raise OverflowError("number too large to compute")
-                result = self._remove_float_noise(result, expr)
-            return result
-        except ZeroDivisionError as e:
-            # SyntaxError/ValueError propagate: solve_math turns them into the
-            # invalid-expression signal so the query falls back to the API.
-            return f"Error: {str(e)}"
+            value = _Parser(self._tokenize(user_input), self).evaluate()
+            return self._answer(value)
+        except ZeroDivisionError:
+            return "Error: division by zero"
         except OverflowError:
-            # Float overflow reports "(34, 'Numerical result out of range')"
-            return "Error: number too large to compute"
+            return self.TOO_LARGE
+        except (SyntaxError, ValueError):
+            return self.INVALID
+
+    # ---------------------------------------------------------- arithmetic
+
+    def _check_size(self, value):
+        if value.numerator.bit_length() + value.denominator.bit_length() > self.MAX_BITS:
+            raise OverflowError('number too large to compute')
+        return value
 
     @staticmethod
-    def _remove_float_noise(result, expr):
-        """Show 0.1 * 3 as 0.3, not 0.30000000000000004.
+    def _integer_root(n, k):
+        """The k-th root of n >= 0 when it is a whole number, else None."""
+        if n < 2:
+            return n
+        if k > n.bit_length():
+            return None  # the root is between 1 and 2
+        x = 1 << -(-n.bit_length() // k)  # at least the root; Newton's method from above
+        while True:
+            y = ((k - 1) * x + n // x ** (k - 1)) // k
+            if y >= x:
+                break
+            x = y
+        return x if x ** k == n else None
 
-        A float holds any number of up to 15 significant digits exactly, so when
-        every number given has at most 15, digits past the 15th that differ by one
-        unit in the last place are floating-point error. Otherwise they may be real
-        (1000000000000001 / 2 is 500000000000000.5) and the result stays as it is.
+    def _power(self, base, exponent):
+        """base ** exponent, exact for a whole exponent, and for a fraction p/q
+        when the q-th root is whole, as in 4 ** 0.5 or 27 ** (2/3). Anything
+        else, such as 2 ** 0.5, has no exact answer and gives up."""
+        if exponent.denominator != 1:
+            k = exponent.denominator
+            n = None if base < 0 else self._integer_root(base.numerator, k)
+            d = self._integer_root(base.denominator, k)
+            if n is None or d is None:
+                raise ValueError('No exact answer')
+            base = Fraction(n, d)
+        k = abs(exponent.numerator)
+        # n ** k has at least k * (bit_length(n) - 1) bits; 0, 1 and -1 stay small
+        size = max(base.numerator.bit_length(), base.denominator.bit_length()) - 1
+        if size * k > self.MAX_BITS:
+            raise OverflowError('number too large to compute')
+        return base ** exponent.numerator  # ZeroDivisionError for 0 ** -1
+
+    def combine(self, left, op, right):
+        """left op right, worked out exactly."""
+        if op == '+':
+            result = left + right
+        elif op == '-':
+            result = left - right
+        elif op == '*':
+            result = left * right
+        elif op == '/':
+            result = left / right  # ZeroDivisionError for a zero divisor
+        else:
+            result = self._power(left, right)
+        return self._check_size(result)
+
+    def _answer(self, value):
+        """The number to show for a value.
+
+        A whole number is shown digit for digit. Any other value is rounded
+        once, to the nearest float, so 0.1 + 0.2 shows 0.3 and 1 / 3 shows
+        0.3333333333333333. A result that would look like a whole number
+        without being one (1 + 2 ** -60, anything past 2 ** 53, or 10 ** -400
+        rounded to 0) goes to the API.
         """
-        literals = re.findall(r'[\d.]+', expr)
-        if any(len(literal.replace('.', '').lstrip('0')) > 15 for literal in literals):
-            return result
-        rounded = float(f"{result:.15g}")
-        return rounded if abs(rounded - result) <= math.ulp(result) else result
+        if value.denominator == 1:
+            if abs(value.numerator) >= 10 ** self.MAX_RESULT_DIGITS:
+                raise OverflowError('number too large to compute')
+            return value.numerator
+        shown = float(value)  # rounds once; OverflowError past the float range
+        if shown.is_integer():
+            raise ValueError('Needs more digits than can be shown')
+        return shown
 
-    @classmethod
-    def _pow_too_large(cls, base, exponent):
-        """Whether base ** exponent would have more than MAX_RESULT_DIGITS digits."""
-        if not isinstance(base, (int, float)) or not isinstance(exponent, (int, float)):
-            return False
-        if abs(base) <= 1 or exponent <= 0:
-            return False
-        return exponent * math.log10(abs(base)) > cls.MAX_RESULT_DIGITS
+
+class _Parser:
+    """Evaluates tokens by the usual rules:
+
+        expression = term (("+" | "-") term)*
+        term       = unary (("*" | "/") unary)*
+        unary      = ("+" | "-") unary | power
+        power      = primary ("^" unary)?      2^3^2 is 2^9
+        primary    = number | "(" expression ")"
+
+    Two readings that people disagree on are refused, so the API answers: a
+    sign before a power ("-2^2": -4 or 4?), and a sign after an "x" ("2x - 3"
+    is algebra, not 2 * -3).
+    """
+
+    def __init__(self, tokens, optimizer):
+        self.tokens = tokens
+        self.at = 0
+        self.optimizer = optimizer
+
+    def peek(self):
+        return self.tokens[self.at][0] if self.at < len(self.tokens) else None
+
+    def next(self):
+        if self.at >= len(self.tokens):
+            raise SyntaxError('Expected a number')
+        self.at += 1
+        return self.tokens[self.at - 1]
+
+    def evaluate(self):
+        value = self.expression()
+        if self.at < len(self.tokens):
+            raise SyntaxError('Unexpected token')
+        return value
+
+    def expression(self):
+        value = self.term()
+        while self.peek() in ('+', '-'):
+            op, _ = self.next()
+            value = self.optimizer.combine(value, op, self.term())
+        return value
+
+    def term(self):
+        value = self.unary()
+        while self.peek() in ('*', '/'):
+            op, is_x = self.next()
+            if is_x and self.peek() in ('+', '-'):
+                raise SyntaxError('"x" before a sign reads as algebra')
+            value = self.optimizer.combine(value, op, self.unary())
+        return value
+
+    def unary(self, signed=False):
+        if self.peek() in ('+', '-'):
+            op, _ = self.next()
+            value = self.unary(signed=True)
+            return -value if op == '-' else value
+        return self.power(signed)
+
+    def power(self, signed):
+        base = self.primary()
+        if self.peek() != '^':
+            return base
+        if signed:
+            raise SyntaxError('A sign before a power can be read two ways')
+        self.next()
+        return self.optimizer.combine(base, '^', self.unary())
+
+    def primary(self):
+        kind, value = self.next()
+        if kind == 'number':
+            return value
+        if kind == '(':
+            value = self.expression()
+            if self.next()[0] != ')':
+                raise SyntaxError('Unbalanced parentheses')
+            return value
+        raise SyntaxError('Expected a number')
 
 
 class TextOptimizer:
@@ -502,7 +591,7 @@ class SUSTAIN:
             result = self.math_optimizer.solve_math(user_input)
             # Fall back to the API for inputs that only looked like math
             # (e.g. hyphenated words such as "state-of-the-art")
-            if result == "Error: Invalid math expression":
+            if result == MathOptimizer.INVALID:
                 return None
             return result
         return None

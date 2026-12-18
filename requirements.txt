@@ -3,4 +3,3 @@ python-dotenv
 spaCy
 tiktoken
 Pillow
-word2number

@@ -57,9 +57,10 @@ def fixture_math_optimizer():
     ("ten minus -three", 13),
     ("-five plus two", -3),
     ("one-hundred-and-five plus five", 110),
-    # Scale words in the order w2n reads them
+    # Scale words, largest first
     ("nineteen hundred and five plus one", 1906),
     ("two million three hundred thousand and five plus one", 2300006),
+    ("one million five thousand plus one", 1005001),
     ("five million plus one", 5000001),
     ("thousand plus one", 1001),
     # An operand that starts with a sign, "(" or "."
@@ -68,11 +69,19 @@ def fixture_math_optimizer():
     ("2 times (3)", 6),
     ("(2) times 3", 6),
     ("2**3", 8),
-    # A minus sign after a spaced x or a bracket
-    ("ten x -10", -100),
-    ("(2) x -2.5", -5.0),
-    ("(10)x-1", -10),
-    ("two x -two", -4),
+    # A hyphen next to a digit or a bracket is a minus sign
+    ("two-1", 1),
+    ("1-two", -1),
+    ("two-(three)", -1),
+    ("twenty-five-5", 20),
+    # The usual order of operations
+    ("2 plus 3 times 4", 14),
+    ("10 minus 4 minus 3", 3),
+    ("2^3^2", 512),
+    ("(0 minus 2)^2", 4),
+    ("-(2^2)", -4),
+    ("2 to the power of -1", 0.5),
+    ("2 times -3", -6),
 ])
 def test_word_problems_are_answered_locally(math_optimizer, question, answer):
     assert math_optimizer.recognize_math(question)
@@ -84,24 +93,22 @@ def test_word_problems_are_answered_locally(math_optimizer, question, answer):
     "the box is 3 x 4 feet",
     "what is x plus 2",
     "what's the point of 2 plus 2",
-    # w2n would add these up ("five two" -> 7), so they are not numbers
+    # Words that don't name one number: not added up ("five two" is not 7)
     "five two plus three",
     "nineteen eighty four minus four",
-    "five-two plus one",
-    # w2n multiplies "hundred" by one word and adds the rest, so these come
-    # out wrong ("twenty five hundred" -> 200, "one hundred hundred" -> 200)
     "twenty five hundred plus one",
-    "ninety-nine-hundred plus one",
     "one hundred hundred plus one",
     "three hundred two hundred plus one",
     "hundred and five plus one",
     "one thousand hundred plus one",
-    # w2n counts the last scale word twice here ("one million five
-    # thousand" -> 1006005)
-    "one million five thousand plus one",
-    # A scale word with nothing before it makes w2n raise IndexError
     "one million thousand plus one",
+    # Number words joined by a hyphen that don't make one number:
+    # "twenty-five-hundred" is 2500 to some and 25 - 100 to others
+    "five-two plus one",
+    "twenty-five-hundred plus one",
+    "ninety-nine-hundred plus one",
     "thousand-hundred plus one",
+    "ten-two",
     # Past Python's 4300-digit limit for int(); must not raise
     "9" * 5000 + " plus 1",
     # "x" only multiplies between two numbers: these are algebra and hex,
@@ -112,6 +119,22 @@ def test_word_problems_are_answered_locally(math_optimizer, question, answer):
     "2x -3",
     "0x10",
     "0x10 plus 1",
+    # A sign after "x" reads as algebra ("2x - 3"), so any of these goes to the API
+    "ten x -10",
+    "(2) x -2.5",
+    "(10)x-1",
+    "two x -two",
+    # A sign before a power: -4 or 4?
+    "-2^2",
+    "-2.5 to the power of two",
+    # Answers that would look whole without being whole
+    "1 plus 2 to the power of -60",
+    "123456789012345.999999 plus 0",
+    "10 to the power of 20 plus 0.5",
+    # No exact answer
+    "2 to the power of 0.5",
+    "2 to the power of (1 divided by 1000000000000000000)",
+    "(0 minus 8) to the power of 0.5",
     # Only a sentence-ending period is dropped: this was read as 1.2 + 3
     "1..2 plus 3",
     # What is left after a sign-off must still be a sum
@@ -143,9 +166,28 @@ def test_plain_text_is_not_recognized(math_optimizer, text):
     ("1000000000000001 divided by 2", 500000000000000.5),
     ("1000000000000000.5 plus 0", 1000000000000000.5),
     ("0.12345678901234568 plus 0", 0.12345678901234568),
+    # Each of these was off by a little when worked out with floats
+    ("1.1 to the power of 3", 1.331),
+    ("10 to the power of 16 plus 2.0", 10000000000000002),
+    ("9007199254740993 minus 9007199254740992", 1),
+    ("1 divided by 3 times 3", 1),
+    ("1 plus 2 to the power of -52", 1.0000000000000002),
+    ("3 to the power of 40", 12157665459056928801),
+    # Rounded once, at the end
+    ("1 divided by 3", 0.3333333333333333),
+    # A fractional power only when its root is whole
+    ("4 to the power of 0.5", 2),
+    ("27 to the power of (2 over 3)", 9),
+    ("0.25 to the power of 0.5", 0.5),
+    ("(10 to the power of -400) to the power of 0.5", 1e-200),
+    ("0 to the power of (1 over 10 to the power of 400)", 0),
+    ("9007199254740993 plus 4 to the power of 0.5 minus 9007199254740992", 3),
+    ("1234567890123456 plus (4 to the power of 0.5)", 1234567890123458),
 ])
-def test_float_noise_is_removed_without_losing_digits(math_optimizer, question, answer):
-    assert math_optimizer.solve_math(question) == answer
+def test_answers_are_exact(math_optimizer, question, answer):
+    result = math_optimizer.solve_math(question)
+    assert result == answer
+    assert type(result) is type(answer)  # 2, not 2.0
 
 
 def test_very_long_chains_go_to_the_api(math_optimizer):
@@ -159,22 +201,37 @@ def test_long_sign_offs_are_stripped_in_one_pass(math_optimizer):
 
 
 def test_x_inside_words_is_not_an_operator(math_optimizer):
-    assert math_optimizer.convert_ops("box 3 x 4") == "box 3 * 4"
+    assert not math_optimizer.recognize_math("box 2")
+    assert math_optimizer.solve_math("box 3 x 4") == INVALID
+
+
+@pytest.mark.parametrize("question", [
+    "9 to the power of 9 to the power of 9",
+    "2 to the power of 4000",
+    "10 to the power of 999 times 10",
+])
+def test_huge_answers_are_refused_quickly(math_optimizer, question):
+    assert math_optimizer.solve_math(question) == "Error: number too large to compute"
 
 
 def test_division_by_zero_is_reported(math_optimizer):
     assert math_optimizer.solve_math("what is 100 divided by 0") == "Error: division by zero"
+    assert math_optimizer.solve_math("0 to the power of -1") == "Error: division by zero"
 
 
-def test_number_runs(math_optimizer):
-    convert = math_optimizer.convert_numbers
-    assert convert("twenty five plus five".split()) == ["25", "plus", "5"]
-    assert convert("one hundred and five".split()) == ["105"]
-    assert convert("five and six".split()) == ["5", "and", "6"]
-    assert convert("the point".split()) == ["the", "point"]
-    assert convert("three point five".split()) == ["3.5"]
-    assert convert("five -two".split()) == ["5", "-", "2"]
-    assert convert("one-hundred-and-five".split()) == ["105"]
-    assert convert("five two".split()) == ["five", "two"]
-    assert convert("twenty five thousand three hundred".split()) == ["25300"]
-    assert convert("one hundred hundred".split()) == ["one", "hundred", "hundred"]
+@pytest.mark.parametrize("words, number", [
+    ("twenty five", 25),
+    ("one hundred and five", 105),
+    ("three point five", 3.5),
+    ("point five", 0.5),
+    ("twenty five thousand three hundred", 25300),
+    ("thousand", 1000),
+    ("five two", None),
+    ("five and six", None),
+    ("point", None),
+    ("one hundred hundred", None),
+    ("twenty five hundred", None),
+    ("hundred and", None),
+])
+def test_words_to_number(words, number):
+    assert MathOptimizer.words_to_number(words.split()) == number
