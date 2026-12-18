@@ -122,7 +122,9 @@ class MathOptimizer:
     QUESTION_PUNCTUATION = re.compile(r'\?|,(?=\s|$)')
     # "!" after a word that is not a number ("thanks!"). After a number, in
     # digits or words, it is a factorial ("3!", "four!"), which goes to the API.
-    EXCLAMATION = re.compile(r'([a-z]+)!', re.IGNORECASE | re.ASCII)
+    # The lookbehind starts a match only at the start of a word, so a long run
+    # of letters is read once rather than once per letter
+    EXCLAMATION = re.compile(r'(?<![a-z])([a-z]+)!', re.IGNORECASE | re.ASCII)
 
     @classmethod
     def _drop_exclamation(cls, match):
@@ -201,6 +203,8 @@ class MathOptimizer:
         words = [w for w in words if w != 'and']
         if len(words) == 1:
             return Fraction(cls._word_value(words[0]))  # "thousand" too
+        if 'zero' in words:
+            return None  # "twenty zero" and "zero hundred" are not numbers
         total = 0
         for scale in cls.LARGE_SCALES:
             if scale in words:

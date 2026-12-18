@@ -1,5 +1,6 @@
 """Tests for MathOptimizer, the local math path that skips the OpenAI call."""
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -261,6 +262,7 @@ def test_the_chat_answers_typed_operators_itself(question, answer):
     "6 over 3%", "1 + 2x = 7", "2 plus 2 = 5", "[2+3]*4", "{2+3}*4", "\u221a9 plus 1", "2\u00b2 plus 1",
     "1,000 plus 1", "1,5 plus 1", "3! plus 1", "2 plus 2!",
     "one plus four!", "2 plus eleven!", "FOUR! plus 1",  # a factorial after a number word
+    "twenty zero plus one", "zero hundred plus one", "one thousand zero plus one",  # not numbers
     "$5 plus 3", "5\u20133", "2?3", '"2+2"',
 ])
 def test_unknown_symbols_go_to_the_api(math_optimizer, question):
@@ -307,3 +309,18 @@ def test_deeply_nested_questions_are_answered_or_go_to_the_api(math_optimizer, m
 ])
 def test_words_to_number(words, number):
     assert MathOptimizer.words_to_number(words.split()) == number
+
+
+def test_a_long_run_of_letters_is_read_quickly(math_optimizer):
+    # Cleaning runs on every chat message, whatever its length
+    start = time.perf_counter()
+    assert math_optimizer.recognize_math('a' * 200000 + ' 2 plus 2')
+    assert math_optimizer.solve_math('a' * 200000 + '!') == INVALID
+    assert time.perf_counter() - start < 1
+
+
+@pytest.mark.parametrize("question, answer", [
+    ("zero plus one", 1), ("zero point five plus one", 1.5), ("one point zero five plus one", 2.05),
+])
+def test_zero_on_its_own_or_after_point(math_optimizer, question, answer):
+    assert math_optimizer.solve_math(question) == answer
