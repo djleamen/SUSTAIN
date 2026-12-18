@@ -6,7 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'application'))
 
-from sustain import MathOptimizer, _Parser  # noqa: E402  pylint: disable=wrong-import-position
+from sustain import SUSTAIN, MathOptimizer, _Parser  # noqa: E402  pylint: disable=wrong-import-position
 
 INVALID = "Error: Invalid math expression"
 
@@ -243,6 +243,16 @@ def test_typed_operators_and_question_punctuation(math_optimizer, question, answ
 
 def test_a_hyphen_still_joins_number_words(math_optimizer):
     assert math_optimizer.solve_math("twenty-five plus one") == 26
+
+
+@pytest.mark.parametrize("question, answer", [
+    ("6\u00d77", 42), ("6 \u00f7 3", 2), ("10 \u2212 4", 6), ("twenty\u2212five plus one", 16),
+    ("one plus four!", None),  # a factorial: the API answers it
+    ("what's 2 plus 2, thanks!", 4),
+])
+def test_the_chat_answers_typed_operators_itself(question, answer):
+    # The chat window calls answer_math; no API call is made for these
+    assert SUSTAIN("test-key").answer_math(question) == answer
 
 
 @pytest.mark.parametrize("question", [
