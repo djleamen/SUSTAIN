@@ -32,6 +32,15 @@ def fixture_math_optimizer():
     ("(1+2) x 3", 9),
     ("10x5", 50),
     ("0 x 5", 0),
+    ("1.0x2", 2.0),
+    # Sign-offs at the end are dropped
+    ("what's 6 x 7? ta luv x", 42),
+    ("2 plus 2 x", 4),
+    ("2 plus 2 xx", 4),
+    ("what is 10 over 4 please", 2.5),
+    ("5 minus 3. cheers mate xoxo", 2),
+    ("two plus two thank you", 4),
+    ("2 plus 2.", 4),
     # Number words, including ones that span several words
     ("two plus two", 4),
     ("what is seven times eight", 56),
@@ -90,6 +99,13 @@ def test_word_problems_are_answered_locally(math_optimizer, question, answer):
     "2x - 3",
     "0x10",
     "0x10 plus 1",
+    # Only a sentence-ending period is dropped: this was read as 1.2 + 3
+    "1..2 plus 3",
+    # What is left after a sign-off must still be a sum
+    "what's 6 x thanks",
+    "6 x x",
+    "2 times x",
+    "love you 3000 x x",
 ])
 def test_text_that_only_looks_like_math_is_left_to_the_api(math_optimizer, text):
     # recognize_math may say yes, but solve_math must not produce a number:

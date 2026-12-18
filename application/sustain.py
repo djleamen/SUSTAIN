@@ -77,6 +77,10 @@ class MathOptimizer:
     LARGE_SCALES = ('billion', 'million', 'thousand')
     # An "x" right after a number or ")" and right before one
     TIMES_X = re.compile(r'([\d)])(\s*)x(?=\s*[\d(.])', re.IGNORECASE)
+    # Sign-offs at the end of a message: "what's 6 x 7? ta luv x" asks 6 x 7
+    SIGN_OFF = re.compile(
+        r'(?:^| )(?:x+|(?:xo)+x?|thanks|thank you|thx|ty|ta|cheers|please|pls|plz'
+        r'|luv|love|mate|hun|babe)$', re.IGNORECASE)
 
     def __init__(self):
         # Initialize word-to-operator mappings
@@ -247,9 +251,14 @@ class MathOptimizer:
         )
         user_input = re.sub(r'[^\w\s\+\-\*/\^\(\)\.]', '',
                             user_input)  # Remove invalid characters
-        # Keep decimal points ("1.5"), drop sentence-ending ones ("2 plus 2.")
-        user_input = re.sub(r'\.(?!\d)', '', user_input)
-        return ' '.join(user_input.split())  # Remove excessive spaces
+        user_input = ' '.join(user_input.split())  # Remove excessive spaces
+        # Drop sign-offs and a sentence-ending period ("2 plus 2. thanks x").
+        # Any other period stays, so "1..2" is still invalid rather than 1.2.
+        previous = None
+        while user_input != previous:
+            previous = user_input
+            user_input = self.SIGN_OFF.sub('', user_input.removesuffix('.')).strip()
+        return user_input
 
     def recognize_math(self, user_input):
         """Recognize a math expression by looking for numbers and operators."""
@@ -281,14 +290,19 @@ class MathOptimizer:
         Not in "2x + 3", which is algebra, nor in a hex number like "0x10".
         """
         digit, spaces = match.group(1), match.group(2)
-        before = match.string[:match.start()]
-        if digit == '0' and not spaces and not re.search(r'[\w.]$', before):
+        start = match.start()
+        # Only the character before the 0 matters: "0x10" vs "10x5" or "1.0x2"
+        part_of_number = start > 0 and re.match(r'[\w.]', match.string[start - 1])
+        if digit == '0' and not spaces and not part_of_number:
             return match.group(0)
         return f'{digit}{spaces}*'
 
     def solve_math(self, user_input):
         """Solve the mathematical expression."""
         user_input = self.clean_input(user_input)  # Step 1: Clean the input
+        # What a sign-off leaves must still be a sum: "what's 6 x thanks" is not 6
+        if not self.recognize_math(user_input):
+            return "Error: Invalid math expression"
         # Step 2: Turn number words ("twenty five") into digits
         input_parts = self.convert_numbers(user_input.split())
 
