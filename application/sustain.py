@@ -117,9 +117,17 @@ class MathOptimizer:
     # A typed minus sign is always a minus, never a hyphen, so it gets a space
     # before it: "twenty−five" is 20 - 5, and "2^−1" stays 2^ -1
     TYPED_OPERATORS = str.maketrans({'\u2212': ' -', '\u00d7': '*', '\u00f7': '/'})
-    # "?" anywhere; a comma before a space or the end ("1,000" and "1,5" are
-    # left for the API); "!" after a word ("3!" is a factorial)
-    QUESTION_PUNCTUATION = re.compile(r'\?|,(?=\s|$)|(?<=[a-z])!', re.IGNORECASE | re.ASCII)
+    # "?" anywhere, and a comma before a space or the end ("1,000" and "1,5"
+    # are left for the API)
+    QUESTION_PUNCTUATION = re.compile(r'\?|,(?=\s|$)')
+    # "!" after a word that is not a number ("thanks!"). After a number, in
+    # digits or words, it is a factorial ("3!", "four!"), which goes to the API.
+    EXCLAMATION = re.compile(r'([a-z]+)!', re.IGNORECASE | re.ASCII)
+
+    @classmethod
+    def _drop_exclamation(cls, match):
+        word = match.group(1)
+        return match.group(0) if cls._word_value(word.lower()) is not None else word + ' '
 
     # --------------------------------------------------------- number words
 
@@ -321,6 +329,7 @@ class MathOptimizer:
         user_input = self.QUESTION_START.sub('', user_input)
         user_input = user_input.translate(self.TYPED_OPERATORS)
         user_input = self.QUESTION_PUNCTUATION.sub(' ', user_input)
+        user_input = self.EXCLAMATION.sub(self._drop_exclamation, user_input)
         user_input = ' '.join(user_input.split())  # Remove excessive spaces
         # Drop sign-offs and a sentence-ending period ("2 plus 2. thanks x").
         # Any other period stays, so "1..2" is still invalid rather than 1.2.

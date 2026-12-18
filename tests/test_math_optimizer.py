@@ -249,7 +249,9 @@ def test_a_hyphen_still_joins_number_words(math_optimizer):
     # These used to be deleted, which changed the question: "6×7 over 2" was
     # 67 over 2, "[2+3]*4" was 14 and "1 + 2x = 7" was 15
     "6 over 3%", "1 + 2x = 7", "2 plus 2 = 5", "[2+3]*4", "{2+3}*4", "\u221a9 plus 1", "2\u00b2 plus 1",
-    "1,000 plus 1", "1,5 plus 1", "3! plus 1", "2 plus 2!", "$5 plus 3", "5\u20133", "2?3", '"2+2"',
+    "1,000 plus 1", "1,5 plus 1", "3! plus 1", "2 plus 2!",
+    "one plus four!", "2 plus eleven!", "FOUR! plus 1",  # a factorial after a number word
+    "$5 plus 3", "5\u20133", "2?3", '"2+2"',
 ])
 def test_unknown_symbols_go_to_the_api(math_optimizer, question):
     assert math_optimizer.solve_math(question) == INVALID
