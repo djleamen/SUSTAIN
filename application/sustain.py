@@ -104,7 +104,7 @@ class MathOptimizer:
         (re.compile(r'divided by\b', re.IGNORECASE | re.ASCII), '/'),
         (re.compile(r'to the power of\b', re.IGNORECASE | re.ASCII), '^'),
     )
-    DECIMAL = re.compile(r'[0-9]+(?:\.[0-9]+)?|\.[0-9]+')
+    DECIMAL = re.compile(r'\d+(?:\.\d+)?|\.\d+', re.ASCII)
     WORD = re.compile(r'[a-z]+', re.IGNORECASE | re.ASCII)
 
     # Sign-offs at the end of a message: "what's 6 x 7? ta luv x" asks 6 x 7
@@ -200,6 +200,24 @@ class MathOptimizer:
 
     # --------------------------------------------------------------- tokens
 
+    def _collect_number_words(self, text, start):
+        """The run of number words from start, what joins them (' ' or '-'),
+        and where the run ends."""
+        words, separators = [], []  # separators[i] comes after words[i]
+        i = start
+        while True:
+            match = self.WORD.match(text, i)
+            if not match or not self._is_number_word(match.group().lower()):
+                break
+            words.append(match.group().lower())
+            i = match.end()
+            if text[i:i + 1] not in (' ', '-') or not self.WORD.match(text, i + 1):
+                break
+            separators.append(text[i])
+            i += 1
+        # The loop may have stepped past a separator into a word that isn't a number
+        return words, separators, i - 1 if len(separators) == len(words) else i
+
     def _read_number_words(self, text, start, tokens):
         """Read a run of number words from start, adding its numbers to tokens.
 
@@ -211,23 +229,7 @@ class MathOptimizer:
 
         :returns: Where the run ends.
         """
-        words, separators = [], []  # separators[i] comes after words[i]
-        i = start
-        while True:
-            match = self.WORD.match(text, i)
-            if not match or not self._is_number_word(match.group().lower()):
-                break
-            words.append(match.group().lower())
-            i = match.end()
-            if text[i:i + 1] in (' ', '-') and self.WORD.match(text, i + 1):
-                separators.append(text[i])
-                i += 1
-            else:
-                break
-        # The loop may have stepped past a separator into a word that isn't a number
-        if len(separators) == len(words):
-            i -= 1
-
+        words, separators, run_end = self._collect_number_words(text, start)
         at = 0
         while at < len(words):
             end = min(len(words), at + self.MAX_NUMBER_WORDS)
@@ -235,13 +237,13 @@ class MathOptimizer:
                 end -= 1
             if end == at:
                 raise SyntaxError(f'Not a number: {words[at]}')
-            tokens.append(('number', self.words_to_number(words[at:end])))
             if end < len(words) and separators[end - 1] == '-':
                 raise SyntaxError('A hyphen between number words can be read two ways')
+            tokens.append(('number', self.words_to_number(words[at:end])))
             if len(tokens) > self.MAX_TOKENS:
                 raise SyntaxError('Too long to answer here')
             at = end
-        return i
+        return run_end
 
     def _read_word(self, text, start, tokens):
         """An operator word, an operator phrase, or a run of number words."""
@@ -259,32 +261,39 @@ class MathOptimizer:
             return self._read_number_words(text, start, tokens)
         raise SyntaxError(f'Not a math word: {word}')
 
+    def _read_digits(self, text, number, tokens):
+        """A number written in digits; number is its match."""
+        # A lone 0 before an x is a hex number ("0x10"), not 0 times 10
+        if number.group() == '0' and text[number.end():number.end() + 1] in ('x', 'X'):
+            raise SyntaxError('Hex number')
+        if len(number.group()) > self.MAX_RESULT_DIGITS:
+            raise SyntaxError('Number too long to answer here')
+        tokens.append(('number', Fraction(number.group())))
+        return number.end()
+
+    def _read_token(self, text, i, tokens):
+        """Read a token, or a run of number words, from i; return where it ends."""
+        char = text[i]
+        number = self.DECIMAL.match(text, i)
+        if char == ' ':
+            return i + 1
+        if number:
+            return self._read_digits(text, number, tokens)
+        if text.startswith('**', i):
+            tokens.append(('^', False))
+            return i + 2
+        if char in '+-*/^()':
+            tokens.append((char, False))
+            return i + 1
+        if self.WORD.match(char):
+            return self._read_word(text, i, tokens)
+        raise SyntaxError(f'Unexpected {char!r}')
+
     def _tokenize(self, text):
         tokens = []
         i = 0
         while i < len(text):
-            char = text[i]
-            number = self.DECIMAL.match(text, i)
-            if char == ' ':
-                i += 1
-            elif number:
-                # A lone 0 before an x is a hex number ("0x10"), not 0 times 10
-                if number.group() == '0' and text[number.end():number.end() + 1] in ('x', 'X'):
-                    raise SyntaxError('Hex number')
-                if len(number.group()) > self.MAX_RESULT_DIGITS:
-                    raise SyntaxError('Number too long to answer here')
-                tokens.append(('number', Fraction(number.group())))
-                i = number.end()
-            elif text.startswith('**', i):
-                tokens.append(('^', False))
-                i += 2
-            elif char in '+-*/^()':
-                tokens.append((char, False))
-                i += 1
-            elif char.isascii() and char.isalpha():
-                i = self._read_word(text, i, tokens)
-            else:
-                raise SyntaxError(f'Unexpected {char!r}')
+            i = self._read_token(text, i, tokens)
             if len(tokens) > self.MAX_TOKENS:
                 raise SyntaxError('Too long to answer here')
         return tokens
@@ -358,7 +367,7 @@ class MathOptimizer:
 
     def _check_size(self, value):
         if value.numerator.bit_length() + value.denominator.bit_length() > self.MAX_BITS:
-            raise OverflowError('number too large to compute')
+            raise OverflowError(self.TOO_LARGE)
         return value
 
     @staticmethod
@@ -391,7 +400,7 @@ class MathOptimizer:
         # n ** k has at least k * (bit_length(n) - 1) bits; 0, 1 and -1 stay small
         size = max(base.numerator.bit_length(), base.denominator.bit_length()) - 1
         if size * k > self.MAX_BITS:
-            raise OverflowError('number too large to compute')
+            raise OverflowError(self.TOO_LARGE)
         return base ** exponent.numerator  # ZeroDivisionError for 0 ** -1
 
     def combine(self, left, op, right):
@@ -419,7 +428,7 @@ class MathOptimizer:
         """
         if value.denominator == 1:
             if abs(value.numerator) >= 10 ** self.MAX_RESULT_DIGITS:
-                raise OverflowError('number too large to compute')
+                raise OverflowError(self.TOO_LARGE)
             return value.numerator
         shown = float(value)  # rounds once; OverflowError past the float range
         if shown.is_integer():
