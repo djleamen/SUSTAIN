@@ -39,6 +39,8 @@ def fixture_math_optimizer():
     ("2 plus 2. x", 4),
     ("two plus two. x", 4),
     ("2 plus 2, x", 4),
+    ("2 plus 2, thanks, mate x", 4),
+    ("2 plus 3,", 5),
     ("6 x 7? x", 42),
     ("2 plus 2 thanks x", 4),
     ("2 plus 2 xx", 4),
@@ -276,6 +278,8 @@ def test_the_chat_answers_typed_operators_itself(question, answer):
     "0 + 0.999...", "0 + 0.999...?", "1 divided by 3 = 0.333...", "2 plus 2...",  # may repeat
     # A lone "x" right after a number may be algebra, not a kiss
     "10 - 2 x", "3 + 2 x", "what is 6 x 7 x", "(2+3) x", "two plus two x", "one plus twenty-five x",
+    "2\u00d7\u00d73", "2*\u00d73", "2\u00d7*3", "2\u00d7\u00d7-3", "2\u00f7\u00f73",  # two operators in a row, not a power
+    "2 * (3, -4)", "one thousand, two hundred plus one", "2, 3 plus 1",  # a comma inside the question
     "$5 plus 3", "5\u20133", "2?3", '"2+2"',
 ])
 def test_unknown_symbols_go_to_the_api(math_optimizer, question):

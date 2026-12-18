@@ -117,7 +117,7 @@ class MathOptimizer:
     # ×, ÷ and the minus sign (−), as typed on phones or pasted, read as * / -.
     # A typed minus sign is always a minus, never a hyphen, so it gets a space
     # before it: "twenty−five" is 20 - 5, and "2^−1" stays 2^ -1
-    TYPED_OPERATORS = str.maketrans({'\u2212': ' -', '\u00d7': '*', '\u00f7': '/'})
+    TYPED_OPERATORS = str.maketrans({'\u2212': ' -', '\u00d7': ' * ', '\u00f7': ' / '})
     # A comma before a space or the end ("1,000" and "1,5" are left for the API)
     QUESTION_PUNCTUATION = re.compile(r',(?=\s|$)')
     # A digit or a word, to find where the last number in a question ends
@@ -350,12 +350,12 @@ class MathOptimizer:
     def clean_input(self, user_input):
         """Drop question words, question punctuation and sign-offs.
 
-        Question punctuation becomes a "," word rather than vanishing, so
-        the words either side stay apart, and _remove_sign_offs can tell a
-        kiss after it ("6 x 7? x") from algebra ("10 - 2 x"). Every other
-        symbol is left for the tokenizer, which sends the question to the
-        API: "6 over 3%", "[2+3]*4", "√9 plus 1" and "1 + 2x = 7" mean
-        something else without it.
+        A comma, or a "?" after the last number, becomes a "," word. At the
+        end _remove_sign_offs drops it ("2 plus 2, thanks") and can tell a
+        kiss after it ("6 x 7? x") from algebra ("10 - 2 x"). Anywhere else
+        it stays, as does every other symbol, for the tokenizer, which sends
+        the question to the API: "2 * (3, -4)", "6 over 3%", "[2+3]*4",
+        "√9 plus 1" and "1 + 2x = 7" mean something else without it.
         """
         user_input = self.QUESTION_START.sub('', user_input)
         user_input = user_input.translate(self.TYPED_OPERATORS)
@@ -385,7 +385,7 @@ class MathOptimizer:
 
     def _remove_sign_offs(self, text):
         """Drop sign-offs, question punctuation (the "," words clean_input
-        leaves) and a sentence-ending period from the end, a word at a time."""
+        makes) and a sentence-ending period from the end, a word at a time."""
         words = text.split(' ')
         while words:
             word = words[-1]
@@ -401,7 +401,7 @@ class MathOptimizer:
                 if word.endswith('.') and not word.endswith('..'):
                     words[-1] = word[:-1]
                 break
-        return ' '.join(word for word in words if word != ',')
+        return ' '.join(words)
 
     # One character on each side of the operator; the right operand may
     # start with a sign, "(" or "." ("2 plus -3", "2 times (3)", "2 + .5")
