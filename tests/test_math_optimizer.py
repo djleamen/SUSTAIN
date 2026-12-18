@@ -6,7 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'application'))
 
-from sustain import MathOptimizer  # noqa: E402  pylint: disable=wrong-import-position
+from sustain import MathOptimizer, _Parser  # noqa: E402  pylint: disable=wrong-import-position
 
 INVALID = "Error: Invalid math expression"
 
@@ -255,6 +255,17 @@ def test_whole_question_is_read_before_any_arithmetic(math_optimizer, question):
     # An error is shown only for a question that makes sense as a whole;
     # anything else goes to the API
     assert math_optimizer.solve_math(question) == INVALID
+
+
+def test_deeply_nested_questions_are_answered_or_go_to_the_api(math_optimizer, monkeypatch):
+    # 98 levels of brackets is the deepest question MAX_TOKENS allows
+    assert math_optimizer.solve_math("(" * 98 + "1+1" + ")" * 98) == 2
+
+    def too_deep(self):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(_Parser, "expression", too_deep)
+    assert math_optimizer.solve_math("(1+1)") == INVALID
 
 
 @pytest.mark.parametrize("words, number", [

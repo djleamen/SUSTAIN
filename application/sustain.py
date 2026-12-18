@@ -371,7 +371,10 @@ class MathOptimizer:
             return "Error: division by zero"
         except OverflowError:
             return self.TOO_LARGE
-        except (SyntaxError, ValueError):
+        except (SyntaxError, ValueError, RecursionError):
+            # The deepest question within MAX_TOKENS needs about 500 frames,
+            # under Python's default limit of 1000, but a caller that is
+            # already deep could still hit it; that goes to the API too
             return self.INVALID
 
     # ---------------------------------------------------------- arithmetic
