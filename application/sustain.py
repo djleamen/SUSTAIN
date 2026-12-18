@@ -75,6 +75,8 @@ class MathOptimizer:
     SCALES = {'hundred', 'thousand', 'million', 'billion'}
     # w2n splits a number at these, largest first
     LARGE_SCALES = ('billion', 'million', 'thousand')
+    # An "x" right after a number or ")" and right before one
+    TIMES_X = re.compile(r'([\d)])(\s*)x(?=\s*[\d(.])', re.IGNORECASE)
 
     def __init__(self):
         # Initialize word-to-operator mappings
@@ -266,11 +268,23 @@ class MathOptimizer:
         for word, op in self.word_to_operator.items():
             if word == '^':
                 user_input = user_input.replace(word, op)
-            else:
+            elif word not in ('x', 'X'):
                 # Whole words only: a plain replace turned "box" into "bo*".
                 user_input = re.sub(rf'(?<![a-z]){re.escape(word)}(?![a-z])', op,
                                     user_input, flags=re.IGNORECASE)
-        return user_input
+        return self.TIMES_X.sub(self._times_x, user_input)
+
+    @staticmethod
+    def _times_x(match):
+        """"x" multiplies only between two numbers ("3x4", "3 x 4", "(1+2) x 3").
+
+        Not in "2x + 3", which is algebra, nor in a hex number like "0x10".
+        """
+        digit, spaces = match.group(1), match.group(2)
+        before = match.string[:match.start()]
+        if digit == '0' and not spaces and not re.search(r'[\w.]$', before):
+            return match.group(0)
+        return f'{digit}{spaces}*'
 
     def solve_math(self, user_input):
         """Solve the mathematical expression."""

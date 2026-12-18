@@ -29,6 +29,9 @@ def fixture_math_optimizer():
     ("3 x 4", 12),
     ("3x4", 12),
     ("what is 2 x 3 x 4", 24),
+    ("(1+2) x 3", 9),
+    ("10x5", 50),
+    ("0 x 5", 0),
     # Number words, including ones that span several words
     ("two plus two", 4),
     ("what is seven times eight", 56),
@@ -81,6 +84,12 @@ def test_word_problems_are_answered_locally(math_optimizer, question, answer):
     "thousand-hundred plus one",
     # Past Python's 4300-digit limit for int(); must not raise
     "9" * 5000 + " plus 1",
+    # "x" only multiplies between two numbers: these are algebra and hex,
+    # and were answered as 6, -6, 0 and 1
+    "2x + 3",
+    "2x - 3",
+    "0x10",
+    "0x10 plus 1",
 ])
 def test_text_that_only_looks_like_math_is_left_to_the_api(math_optimizer, text):
     # recognize_math may say yes, but solve_math must not produce a number:
