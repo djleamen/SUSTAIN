@@ -62,6 +62,12 @@ def fixture_math_optimizer():
     ("two million three hundred thousand and five plus one", 2300006),
     ("five million plus one", 5000001),
     ("thousand plus one", 1001),
+    # An operand that starts with a sign, "(" or "."
+    ("2 plus -3", -1),
+    ("2 + .5", 2.5),
+    ("2 times (3)", 6),
+    ("(2) times 3", 6),
+    ("2**3", 8),
 ])
 def test_word_problems_are_answered_locally(math_optimizer, question, answer):
     assert math_optimizer.recognize_math(question)
@@ -121,6 +127,23 @@ def test_text_that_only_looks_like_math_is_left_to_the_api(math_optimizer, text)
 ])
 def test_plain_text_is_not_recognized(math_optimizer, text):
     assert not math_optimizer.recognize_math(text)
+
+
+@pytest.mark.parametrize("question, answer", [
+    ("0.1 plus 0.2", 0.3),
+    ("1.1 times 1.1", 1.21),
+    ("2.718281828459 times 1", 2.718281828459),
+    ("1000000000000001 divided by 2", 500000000000000.5),
+    ("1000000000000000.5 plus 0", 1000000000000000.5),
+    ("0.12345678901234568 plus 0", 0.12345678901234568),
+])
+def test_float_noise_is_removed_without_losing_digits(math_optimizer, question, answer):
+    assert math_optimizer.solve_math(question) == answer
+
+
+def test_long_sign_offs_are_stripped_in_one_pass(math_optimizer):
+    # One word at a time over the whole message took over a minute for this
+    assert math_optimizer.solve_math("2 plus 2" + " x" * 30000) == 4
 
 
 def test_x_inside_words_is_not_an_operator(math_optimizer):

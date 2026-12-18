@@ -78,9 +78,9 @@ class MathOptimizer:
     # An "x" right after a number or ")" and right before one
     TIMES_X = re.compile(r'([\d)])(\s*)x(?=\s*[\d(.])', re.IGNORECASE)
     # Sign-offs at the end of a message: "what's 6 x 7? ta luv x" asks 6 x 7
-    SIGN_OFF = re.compile(
-        r'(?:^| )(?:x+|(?:xo)+x?|thanks|thank you|thx|ty|ta|cheers|please|pls|plz'
-        r'|luv|love|mate|hun|babe)$', re.IGNORECASE)
+    SIGN_OFF_WORDS = frozenset({'thanks', 'thx', 'ty', 'ta', 'cheers', 'please', 'pls', 'plz',
+                                'luv', 'love', 'mate', 'hun', 'babe'})
+    KISSES = re.compile(r'x+|(?:xo)+x?', re.IGNORECASE)
 
     def __init__(self):
         # Initialize word-to-operator mappings
@@ -254,21 +254,32 @@ class MathOptimizer:
         user_input = ' '.join(user_input.split())  # Remove excessive spaces
         # Drop sign-offs and a sentence-ending period ("2 plus 2. thanks x").
         # Any other period stays, so "1..2" is still invalid rather than 1.2.
-        previous = None
-        while user_input != previous:
-            previous = user_input
-            user_input = self.SIGN_OFF.sub('', user_input.removesuffix('.')).strip()
-        return user_input
+        return self._remove_sign_offs(user_input)
+
+    def _remove_sign_offs(self, text):
+        """Drop sign-offs and periods from the end, a word at a time."""
+        words = text.split(' ')
+        while words:
+            last = words[-1] = words[-1].rstrip('.')
+            if not last or last.lower() in self.SIGN_OFF_WORDS or self.KISSES.fullmatch(last):
+                words.pop()
+            elif len(words) > 1 and f'{words[-2]} {last}'.lower() == 'thank you':
+                del words[-2:]
+            else:
+                break
+        return ' '.join(words)
 
     def recognize_math(self, user_input):
         """Recognize a math expression by looking for numbers and operators."""
+        # One character on each side of the operator; the right operand may
+        # start with a sign, "(" or "." ("2 plus -3", "2 times (3)", "2 + .5")
         math_pattern = (
-            r'(\d+|\w+)\s*'
-            r'(\+|\-|\*|\/|\^'
+            r'[\w).]\s*'
+            r'(\*\*|[+\-*/^]'
             r'|\bplus\b|\bminus\b|\btimes\b|\bmultiplied\s+by\b|\bdivided\b|\bover\b'
             r'|\bto\s+the\s+power\s+of\b'
             r'|(?<![a-z])x(?![a-z]))'  # "3 x 4" and "3x4", but not the x in "box"
-            r'\s*(\d+|\w+)'
+            r'\s*[-+(.]{0,3}\w'
         )
         return bool(re.search(math_pattern, user_input, re.IGNORECASE))
 
@@ -356,8 +367,7 @@ class MathOptimizer:
             if isinstance(result, float):
                 if not math.isfinite(result):
                     raise OverflowError("number too large to compute")
-                # Show 0.1 * 3 as 0.3, not 0.30000000000000004
-                result = float(f"{result:.12g}")
+                result = self._remove_float_noise(result, expr)
             return result
         except ZeroDivisionError as e:
             # SyntaxError/ValueError propagate: solve_math turns them into the
@@ -366,6 +376,21 @@ class MathOptimizer:
         except OverflowError:
             # Float overflow reports "(34, 'Numerical result out of range')"
             return "Error: number too large to compute"
+
+    @staticmethod
+    def _remove_float_noise(result, expr):
+        """Show 0.1 * 3 as 0.3, not 0.30000000000000004.
+
+        A float holds any number of up to 15 significant digits exactly, so when
+        every number given has at most 15, digits past the 15th that differ by one
+        unit in the last place are floating-point error. Otherwise they may be real
+        (1000000000000001 / 2 is 500000000000000.5) and the result stays as it is.
+        """
+        literals = re.findall(r'[\d.]+', expr)
+        if any(len(literal.replace('.', '').lstrip('0')) > 15 for literal in literals):
+            return result
+        rounded = float(f"{result:.15g}")
+        return rounded if abs(rounded - result) <= math.ulp(result) else result
 
     @classmethod
     def _pow_too_large(cls, base, exponent):
