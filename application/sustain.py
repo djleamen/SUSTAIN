@@ -58,6 +58,10 @@ class OpenAIClient:
         return f"Error: {str(error)}"
 
 
+class _Sign(str):
+    """A minus sign that was written against its number, as in "-two"."""
+
+
 class MathOptimizer:
     '''Optimize mathematical expressions to avoid using AI.'''
 
@@ -76,7 +80,7 @@ class MathOptimizer:
     # w2n splits a number at these, largest first
     LARGE_SCALES = ('billion', 'million', 'thousand')
     # An "x" right after a number or ")" and right before one
-    TIMES_X = re.compile(r'([\d)])(\s*)x(?=\s*[\d(.])', re.IGNORECASE)
+    TIMES_X = re.compile(r'([\d)])(\s*)x(\s*)(?=-?[\d(.])', re.IGNORECASE)
     # Sign-offs at the end of a message: "what's 6 x 7? ta luv x" asks 6 x 7
     SIGN_OFF_WORDS = frozenset({'thanks', 'thx', 'ty', 'ta', 'cheers', 'please', 'pls', 'plz',
                                 'luv', 'love', 'mate', 'hun', 'babe'})
@@ -186,7 +190,7 @@ class MathOptimizer:
         for token in tokens:
             if (len(token) > 1 and token[0] == '-'
                     and cls._is_number_word(token[1:])):
-                yield '-'
+                yield _Sign('-')
                 yield token[1:]
             else:
                 yield token
@@ -298,15 +302,20 @@ class MathOptimizer:
     def _times_x(match):
         """"x" multiplies only between two numbers ("3x4", "3 x 4", "(1+2) x 3").
 
-        Not in "2x + 3", which is algebra, nor in a hex number like "0x10".
+        Not in "2x + 3" or "2x-3", which are algebra, nor in a hex number like
+        "0x10". A minus sign may follow a spaced x or one after a bracket:
+        "10 x -2", "(2)x-3".
         """
-        digit, spaces = match.group(1), match.group(2)
+        digit, spaces, after = match.group(1), match.group(2), match.group(3)
+        negative = match.string[match.end():match.end() + 1] == '-'
+        if negative and not (spaces and after) and digit != ')':
+            return match.group(0)
         start = match.start()
         # Only the character before the 0 matters: "0x10" vs "10x5" or "1.0x2"
         part_of_number = start > 0 and re.match(r'[\w.]', match.string[start - 1])
         if digit == '0' and not spaces and not part_of_number:
             return match.group(0)
-        return f'{digit}{spaces}*'
+        return f'{digit}{spaces}*{after}'
 
     def solve_math(self, user_input):
         """Solve the mathematical expression."""
@@ -317,7 +326,11 @@ class MathOptimizer:
         # Step 2: Turn number words ("twenty five") into digits
         input_parts = self.convert_numbers(user_input.split())
 
-        user_input = " ".join(input_parts)  # Step 3: Reconstruct the input
+        # Step 3: Reconstruct the input. A sign stays against its number, so
+        # "ten x -two" reads "10 x -2", as "ten x -2" does.
+        user_input = ''.join(
+            part if i == 0 or isinstance(input_parts[i - 1], _Sign) else f' {part}'
+            for i, part in enumerate(input_parts))
         user_input = self.convert_ops(user_input)  # Step 4: Convert operators
 
         # Step 5: Safely evaluate the mathematical expression
@@ -328,8 +341,9 @@ class MathOptimizer:
         except (ZeroDivisionError, OverflowError) as e:
             # Genuine runtime math errors are reported directly
             return f"Error: {str(e)}"
-        except (SyntaxError, ValueError):
-            # Parse/validation failure: the input only looked like math
+        except (SyntaxError, ValueError, RecursionError):
+            # Parse/validation failure: the input only looked like math, or is
+            # a chain of thousands of operations, deeper than the parser goes
             return "Error: Invalid math expression"
 
     def _safe_eval(self, expr):

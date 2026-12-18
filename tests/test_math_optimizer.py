@@ -68,6 +68,11 @@ def fixture_math_optimizer():
     ("2 times (3)", 6),
     ("(2) times 3", 6),
     ("2**3", 8),
+    # A minus sign after a spaced x or a bracket
+    ("ten x -10", -100),
+    ("(2) x -2.5", -5.0),
+    ("(10)x-1", -10),
+    ("two x -two", -4),
 ])
 def test_word_problems_are_answered_locally(math_optimizer, question, answer):
     assert math_optimizer.recognize_math(question)
@@ -103,6 +108,8 @@ def test_word_problems_are_answered_locally(math_optimizer, question, answer):
     # and were answered as 6, -6, 0 and 1
     "2x + 3",
     "2x - 3",
+    "2x-3",
+    "2x -3",
     "0x10",
     "0x10 plus 1",
     # Only a sentence-ending period is dropped: this was read as 1.2 + 3
@@ -139,6 +146,11 @@ def test_plain_text_is_not_recognized(math_optimizer, text):
 ])
 def test_float_noise_is_removed_without_losing_digits(math_optimizer, question, answer):
     assert math_optimizer.solve_math(question) == answer
+
+
+def test_very_long_chains_go_to_the_api(math_optimizer):
+    # Deeper than Python's parser goes: this raised RecursionError
+    assert math_optimizer.solve_math("1 plus " * 20000 + "1") == INVALID
 
 
 def test_long_sign_offs_are_stripped_in_one_pass(math_optimizer):
