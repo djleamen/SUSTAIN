@@ -219,6 +219,19 @@ def test_division_by_zero_is_reported(math_optimizer):
     assert math_optimizer.solve_math("0 to the power of -1") == "Error: division by zero"
 
 
+@pytest.mark.parametrize("question", [
+    "1 divided by 0 plus",
+    "1 divided by 0 plus 2x - 3",
+    "(1 divided by 0",
+    "9 to the power of 9 to the power of 9 plus",
+    "2 to the power of 4000 times -2^2",
+])
+def test_whole_question_is_read_before_any_arithmetic(math_optimizer, question):
+    # An error is shown only for a question that makes sense as a whole;
+    # anything else goes to the API
+    assert math_optimizer.solve_math(question) == INVALID
+
+
 @pytest.mark.parametrize("words, number", [
     ("twenty five", 25),
     ("one hundred and five", 105),

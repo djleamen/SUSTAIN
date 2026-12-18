@@ -437,7 +437,7 @@ class MathOptimizer:
 
 
 class _Parser:
-    """Evaluates tokens by the usual rules:
+    """Reads tokens by the usual rules, then works the question out:
 
         expression = term (("+" | "-") term)*
         term       = unary (("*" | "/") unary)*
@@ -448,6 +448,11 @@ class _Parser:
     Two readings that people disagree on are refused, so the API answers: a
     sign before a power ("-2^2": -4 or 4?), and a sign after an "x" ("2x - 3"
     is algebra, not 2 * -3).
+
+    The whole question is read before any arithmetic, so one that only partly
+    makes sense ("1 divided by 0 plus") goes to the API instead of showing an
+    error. Reading builds a small tree: a Fraction, ("neg", node) or
+    (op, left, right).
     """
 
     def __init__(self, tokens, optimizer):
@@ -465,32 +470,40 @@ class _Parser:
         return self.tokens[self.at - 1]
 
     def evaluate(self):
-        value = self.expression()
+        tree = self.expression()
         if self.at < len(self.tokens):
             raise SyntaxError('Unexpected token')
-        return value
+        return self.value(tree)
+
+    def value(self, node):
+        if isinstance(node, Fraction):
+            return node
+        if node[0] == 'neg':
+            return -self.value(node[1])
+        op, left, right = node
+        return self.optimizer.combine(self.value(left), op, self.value(right))
 
     def expression(self):
-        value = self.term()
+        node = self.term()
         while self.peek() in ('+', '-'):
             op, _ = self.next()
-            value = self.optimizer.combine(value, op, self.term())
-        return value
+            node = (op, node, self.term())
+        return node
 
     def term(self):
-        value = self.unary()
+        node = self.unary()
         while self.peek() in ('*', '/'):
             op, is_x = self.next()
             if is_x and self.peek() in ('+', '-'):
                 raise SyntaxError('"x" before a sign reads as algebra')
-            value = self.optimizer.combine(value, op, self.unary())
-        return value
+            node = (op, node, self.unary())
+        return node
 
     def unary(self, signed=False):
         if self.peek() in ('+', '-'):
             op, _ = self.next()
-            value = self.unary(signed=True)
-            return -value if op == '-' else value
+            node = self.unary(signed=True)
+            return ('neg', node) if op == '-' else node
         return self.power(signed)
 
     def power(self, signed):
@@ -500,17 +513,17 @@ class _Parser:
         if signed:
             raise SyntaxError('A sign before a power can be read two ways')
         self.next()
-        return self.optimizer.combine(base, '^', self.unary())
+        return ('^', base, self.unary())
 
     def primary(self):
         kind, value = self.next()
         if kind == 'number':
             return value
         if kind == '(':
-            value = self.expression()
+            node = self.expression()
             if self.next()[0] != ')':
                 raise SyntaxError('Unbalanced parentheses')
-            return value
+            return node
         raise SyntaxError('Expected a number')
 
 
