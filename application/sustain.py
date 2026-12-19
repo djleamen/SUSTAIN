@@ -75,6 +75,8 @@ class MathOptimizer:
 
     INVALID = "Error: Invalid math expression"
     TOO_LARGE = "Error: number too large to compute"
+    # Not shown to the user: a value that can't be shown exactly goes to the API
+    NEEDS_MORE_DIGITS = 'Needs more digits than can be shown'
 
     # Whole-number answers are shown digit for digit up to this many digits:
     # "9^9^9" has ~370 million digits and would freeze the app for hours.
@@ -531,14 +533,14 @@ class MathOptimizer:
         try:
             shown = float(value)  # rounds once
         except OverflowError:  # not whole, and past the float range
-            raise ValueError('Needs more digits than can be shown') from None
+            raise ValueError(self.NEEDS_MORE_DIGITS) from None
         if shown.is_integer():
-            raise ValueError('Needs more digits than can be shown')
+            raise ValueError(self.NEEDS_MORE_DIGITS)
         # From 2 ** 51 up a float holds nothing finer than a half, so
         # 9007199254740991 over 3 would show as 3002399751580330.5. Only an
         # exact half is shown there.
         if abs(shown) >= 2 ** 51 and value.denominator != 2:
-            raise ValueError('Needs more digits than can be shown')
+            raise ValueError(self.NEEDS_MORE_DIGITS)
         return shown
 
 
