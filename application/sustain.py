@@ -139,15 +139,16 @@ class MathOptimizer:
     def _drop_exclamations(cls, text):
         """Drop "!" after a word that is not a number ("thanks!").
 
-        After a number, in digits or words, it is a factorial ("3!", "four!"),
-        which is kept so the question goes to the API. Each piece is read
+        After a number, in digits or words, or after "x", it may be a
+        factorial ("3!", "four!", "2 x! 3"), which is kept so the question
+        goes to the API. Each piece is read
         once, so a long message takes linear time.
         """
         pieces = text.split('!')
         kept = [pieces[0]]
         for before, piece in zip(pieces, pieces[1:]):
             word = before[len(before.rstrip(string.ascii_letters)):]
-            factorial = not word or cls._word_value(word.lower()) is not None
+            factorial = not word or word.lower() == 'x' or cls._word_value(word.lower()) is not None
             kept.append(('!' if factorial else ' ') + piece)
         return ''.join(kept)
 
@@ -265,18 +266,31 @@ class MathOptimizer:
         # The loop may have stepped past a separator into a word that isn't a number
         return words, separators, i - 1 if len(separators) == len(words) else i
 
+    @classmethod
+    def _hyphen_joins(cls, left, right):
+        """A hyphen joins tens to a unit ("twenty-five"), comes before a scale
+        ("one-hundred") or next to "and" or "point" ("one-hundred-and-five").
+        Anywhere else it can be read two ways: "one hundred-two" is 102, or
+        100 - 2."""
+        return ((left in cls.TENS and cls.UNITS.get(right, 0) > 0) or right in cls.SCALES
+                or left in ('and', 'point') or right in ('and', 'point'))
+
     def _read_number_words(self, text, start, tokens):
         """Read a run of number words from start, adding its numbers to tokens.
 
         The longest number at the start of the run is taken, then the next.
-        Words joined by a hyphen must make one number: "twenty-five" is 25, but
-        "twenty-five-hundred" (2500, or 25 - 100?) and "ten-two" (8, or a
-        score?) give up. Two numbers with only a space between them ("five
+        Words joined by a hyphen must make one number, in a way hyphens are
+        written ("twenty-five", "one-hundred-and-five"): "twenty-five-hundred"
+        (2500, or 25 - 100?), "one hundred-two" (102, or 100 - 2?) and
+        "ten-two" (8, or a score?) give up. Two numbers with only a space between them ("five
         two") are left side by side, which the parser rejects.
 
         :returns: Where the run ends.
         """
         words, separators, run_end = self._collect_number_words(text, start)
+        for k in range(len(words) - 1):
+            if separators[k] == '-' and not self._hyphen_joins(words[k], words[k + 1]):
+                raise SyntaxError('A hyphen between number words can be read two ways')
         at = 0
         while at < len(words):
             end = min(len(words), at + self.MAX_NUMBER_WORDS)
@@ -389,7 +403,7 @@ class MathOptimizer:
         words = text.split(' ')
         while words:
             word = words[-1]
-            bare = word.rstrip('.')
+            bare = word.rstrip('.!')  # "thanks...", and a kiss "x!" not after a number
             if word in (',', '.') or (bare and self._is_sign_off(words, bare)):
                 words.pop()
             elif len(words) > 1 and f'{words[-2]} {bare}'.lower() == 'thank you':
@@ -404,14 +418,14 @@ class MathOptimizer:
         return ' '.join(words)
 
     # One character on each side of the operator; the right operand may
-    # start with a sign, "(" or "." ("2 plus -3", "2 times (3)", "2 + .5")
+    # start with a sign, "(" or "." ("2 plus -3", "2 times ( 3 )", "2 + .5")
     MATH_PATTERN = re.compile(
         r'[\w).]\s*'
         r'(\*\*|[+\-*/^]'
         r'|\bplus\b|\bminus\b|\btimes\b|\bmultiplied\s+by\b|\bdivided\b|\bover\b'
         r'|\bto\s+the\s+power\s+of\b'
         r'|(?<![a-z])x(?![a-z]))'  # "3 x 4" and "3x4", but not the x in "box"
-        r'\s*[-+(.]{0,3}\w',
+        r'\s*(?:[-+(.]\s?){0,3}\w',
         re.IGNORECASE,
     )
 
@@ -507,14 +521,23 @@ class MathOptimizer:
         once, to the nearest float, so 0.1 + 0.2 shows 0.3 and 1 / 3 shows
         0.3333333333333333. A result that would look like a whole number
         without being one (1 + 2 ** -60, anything past 2 ** 53, or 10 ** -400
-        rounded to 0) goes to the API.
+        rounded to 0), that would end in a made-up ".5" (past 2 ** 51), or
+        that is past the float range goes to the API.
         """
         if value.denominator == 1:
             if abs(value.numerator) >= 10 ** self.MAX_RESULT_DIGITS:
                 raise OverflowError(self.TOO_LARGE)
             return value.numerator
-        shown = float(value)  # rounds once; OverflowError past the float range
+        try:
+            shown = float(value)  # rounds once
+        except OverflowError:  # not whole, and past the float range
+            raise ValueError('Needs more digits than can be shown') from None
         if shown.is_integer():
+            raise ValueError('Needs more digits than can be shown')
+        # From 2 ** 51 up a float holds nothing finer than a half, so
+        # 9007199254740991 over 3 would show as 3002399751580330.5. Only an
+        # exact half is shown there.
+        if abs(shown) >= 2 ** 51 and value.denominator != 2:
             raise ValueError('Needs more digits than can be shown')
         return shown
 
