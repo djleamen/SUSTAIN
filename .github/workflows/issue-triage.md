@@ -6,7 +6,6 @@ description: |
 on:
   issues:
     types: [opened, reopened]
-  reaction: eyes
   # Triage exists for issues from other people, so admit any author. Safety
   # comes from the house rules, the label allow list and the output caps.
   roles: all
@@ -26,11 +25,13 @@ tools:
 safe-outputs:
   add-labels:
     allowed: [bug, enhancement, documentation, question, duplicate, invalid, needs-info, spam]
-    max: 3
+    # `max` counts calls, not labels: one call carrying at most three labels.
+    max: 1
+    max-labels: 3
   add-comment:
     max: 1
-source: djleamen/agentic-workflows/workflows/issue-triage.md@2bdf194ba7d3044207d057be7bf71dfecb2bbc9b
-source-sha: "2bdf194ba7d3044207d057be7bf71dfecb2bbc9b"
+source: djleamen/agentic-workflows/workflows/issue-triage.md@865a28098005fa69d54b8eee464efda4f0687686
+source-sha: "865a28098005fa69d54b8eee464efda4f0687686"
 ---
 
 # Issue Triage Assistant
@@ -71,8 +72,9 @@ If the issue is clearly spam, gibberish, or a test submission, apply `spam` or
 
 Apply at most one type label (`bug`, `enhancement`, `documentation` or
 `question`) that the issue directly supports, plus `needs-info` or `duplicate`
-when appropriate. Labels can trigger other automation, so prefer leaving a
-label unset over applying one speculatively.
+when appropriate. Apply every label in a single `add_labels` call of at most
+three labels; a second call is rejected. Labels can trigger other automation,
+so prefer leaving a label unset over applying one speculatively.
 
 ## 4. Find duplicates and related issues
 

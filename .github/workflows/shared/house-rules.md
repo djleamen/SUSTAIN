@@ -9,6 +9,23 @@ max-daily-ai-credits: 600
 safe-outputs:
   # Pilot (v1.0.0): preview every write in the run summary without making it.
   staged: true
+  # Staged mode covers only the agent's own outputs. gh-aw's automatic reporters
+  # open issues outside it, even before the Copilot secret is set, so the pilot
+  # turns them off; read results in the Actions run summaries instead.
+  # report-failure-as-issue also silences blocked-version notices.
+  report-failure-as-issue: false
+  report-failed-jobs: false
+  report-missing-tool:
+    create-issue: false
+  report-missing-data:
+    create-issue: false
+  report-incomplete:
+    create-issue: false
+  threat-detection:
+    # Detection has its own budget (gh-aw default 400). With the agent's 150,
+    # one run costs at most 250 AI credits ($2.50).
+    max-ai-credits: 100
+    report-as-issue: false
 tools:
   github:
     # The default floor on public repositories hides issues from people with
