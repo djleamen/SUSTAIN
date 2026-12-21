@@ -23,10 +23,15 @@ safe-outputs:
     create-issue: false
   threat-detection:
     # Detection has its own budget (gh-aw default 400). With the agent's 150,
-    # one run costs at most 250 AI credits ($2.50).
+    # a run uses about 250 AI credits ($2.50). Both are thresholds: the
+    # request in flight when one is passed is still charged.
     max-ai-credits: 100
     report-as-issue: false
 tools:
+  # gh-aw turns file editing on by default, with write access to every path.
+  # That includes the step-summary file published before threat detection, so
+  # untrusted text could put content on the run page that no check has seen.
+  edit: false
   github:
     # The default floor on public repositories hides issues from people with
     # no association to the repository and hides Actions job logs: the very

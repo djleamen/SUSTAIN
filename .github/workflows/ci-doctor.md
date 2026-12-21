@@ -39,8 +39,8 @@ safe-outputs:
     target: "*"
     required-labels: [ci-failure]
     max: 1
-source: djleamen/agentic-workflows/workflows/ci-doctor.md@90536339058bb33c31331b0ab76d7f6de2452264
-source-sha: "90536339058bb33c31331b0ab76d7f6de2452264"
+source: djleamen/agentic-workflows/workflows/ci-doctor.md@40ac34d3e808482e023a4234a2b8605a60ff76ae
+source-sha: "40ac34d3e808482e023a4234a2b8605a60ff76ae"
 ---
 
 # CI Failure Doctor
