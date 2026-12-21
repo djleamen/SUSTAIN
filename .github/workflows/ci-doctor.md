@@ -9,6 +9,9 @@ on:
     workflows: ["Python application"]
     types: [completed]
     branches: [main]
+  # GitHub App bots aren't collaborators, so the default role check would skip
+  # their failures. Only same-repository pushes to main get this far anyway.
+  roles: all
 # Only pushes: a fork PR from a branch named main also matches `branches`.
 if: ${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event == 'push' }}
 timeout-minutes: 10
@@ -36,8 +39,8 @@ safe-outputs:
     target: "*"
     required-labels: [ci-failure]
     max: 1
-source: djleamen/agentic-workflows/workflows/ci-doctor.md@865a28098005fa69d54b8eee464efda4f0687686
-source-sha: "865a28098005fa69d54b8eee464efda4f0687686"
+source: djleamen/agentic-workflows/workflows/ci-doctor.md@90536339058bb33c31331b0ab76d7f6de2452264
+source-sha: "90536339058bb33c31331b0ab76d7f6de2452264"
 ---
 
 # CI Failure Doctor
@@ -81,6 +84,9 @@ confirm an uncertain diagnosis.
 
 1. Inspect the changes associated with the head SHA and identify changes that
    plausibly affect the failing job.
+   Read repository files as they were at the head SHA, using the GitHub tools
+   with that SHA as the ref: the local checkout is `main`'s latest commit, which
+   may be newer than the failure.
 2. If the run is associated with a pull request, inspect its changed files and
    discussion for relevant context.
 3. Inspect the workflow configuration when the failure may come from triggers,

@@ -11,6 +11,13 @@ on:
   roles: all
   skip-bots: [dependabot, github-actions, copilot]
 timeout-minutes: 10
+# One run at a time per repository, queued in arrival order. Any author can open
+# issues, so a per-issue group would let a burst of them all pass the daily-credit
+# check before any usage is recorded.
+concurrency:
+  group: "gh-aw-${{ github.workflow }}"
+  cancel-in-progress: false
+  queue: max
 permissions:
   contents: read
   issues: read
@@ -30,8 +37,8 @@ safe-outputs:
     max-labels: 3
   add-comment:
     max: 1
-source: djleamen/agentic-workflows/workflows/issue-triage.md@865a28098005fa69d54b8eee464efda4f0687686
-source-sha: "865a28098005fa69d54b8eee464efda4f0687686"
+source: djleamen/agentic-workflows/workflows/issue-triage.md@90536339058bb33c31331b0ab76d7f6de2452264
+source-sha: "90536339058bb33c31331b0ab76d7f6de2452264"
 ---
 
 # Issue Triage Assistant
@@ -61,29 +68,29 @@ problem being solved, the desired outcome, and enough scope to understand it.
 
 If essential details are missing:
 
-- apply `needs-info`
+- choose `needs-info`
 - ask only the specific questions needed to proceed
 - do not guess a type or a solution
 
-If the issue is clearly spam, gibberish, or a test submission, apply `spam` or
-`invalid`, explain the assessment in one sentence, and stop there.
+If the issue is clearly spam, gibberish, or a test submission, choose `spam` or
+`invalid`, skip to step 6, and make the report one sentence explaining the
+assessment.
 
 ## 3. Classify
 
-Apply at most one type label (`bug`, `enhancement`, `documentation` or
+Choose at most one type label (`bug`, `enhancement`, `documentation` or
 `question`) that the issue directly supports, plus `needs-info` or `duplicate`
-when appropriate. Apply every label in a single `add_labels` call of at most
-three labels; a second call is rejected. Labels can trigger other automation,
-so prefer leaving a label unset over applying one speculatively.
+when appropriate. Labels can trigger other automation, so prefer leaving a
+label unset over applying one speculatively. Don't apply anything yet.
 
 ## 4. Find duplicates and related issues
 
 Distinguish between:
 
 - **Duplicate**: high confidence that another issue describes the same problem
-  or request. Apply `duplicate` and cite the issue number.
+  or request. Choose `duplicate` and cite the issue number.
 - **Related**: shared component or context, but a distinct problem or request.
-  Mention it without applying `duplicate`.
+  Mention it without choosing `duplicate`.
 
 Include no more than three useful matches. Never mark an issue duplicate based
 only on similar words in the title.
@@ -101,7 +108,13 @@ Classify coding-agent suitability:
 Suggest a focused next step when the evidence supports one. Do not turn triage
 into a speculative implementation plan.
 
-## 6. Report
+## 6. Apply labels
+
+Apply every label you chose in a single `add_labels` call of at most three
+labels. A second call is rejected, which is why no earlier step applies any.
+If you chose none, skip this step.
+
+## 7. Report
 
 Post one concise comment:
 
