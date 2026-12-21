@@ -37,8 +37,8 @@ safe-outputs:
     max-labels: 3
   add-comment:
     max: 1
-source: djleamen/agentic-workflows/workflows/issue-triage.md@40ac34d3e808482e023a4234a2b8605a60ff76ae
-source-sha: "40ac34d3e808482e023a4234a2b8605a60ff76ae"
+source: djleamen/agentic-workflows/workflows/issue-triage.md@1e13e508aad5d3231bcb7ad63a258da58a192f46
+source-sha: "1e13e508aad5d3231bcb7ad63a258da58a192f46"
 ---
 
 # Issue Triage Assistant

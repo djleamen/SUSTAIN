@@ -2,7 +2,11 @@
 # House rules shared by every workflow template in this repository.
 # Imported with `imports: [shared/house-rules.md]`. A file without `on:` is a
 # shared component: gh-aw validates it but never runs it on its own.
-engine: copilot
+engine:
+  id: copilot
+  # The templates set bash: false, which only leaves the shell out of the allow
+  # list. An explicit deny takes precedence over any allow or built-in approval.
+  args: ["--deny-tool", "shell"]
 network: defaults
 max-ai-credits: 150
 max-daily-ai-credits: 600
