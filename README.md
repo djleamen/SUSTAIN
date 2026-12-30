@@ -1,7 +1,7 @@
 # 🌱 SUSTAIN: The Environmentally-Friendly AI 🌱
 
 ![Demo Preview](https://img.shields.io/badge/Demo-Interactive-brightgreen) 
-![Python](https://img.shields.io/badge/Python-3.9+-blue)
+![Python](https://img.shields.io/badge/Python-3.8+-blue)
 ![License](https://img.shields.io/github/license/djleamen/SUSTAIN)
 ![Last Commit](https://img.shields.io/github/last-commit/djleamen/SUSTAIN)
 ![Open Issues](https://img.shields.io/github/issues/djleamen/SUSTAIN)
@@ -21,7 +21,7 @@ Our mission is to deliver a sustainable, high-efficiency alternative to major la
 
 ## Run it
 
-You need Python 3.9 or newer with Tk, and an OpenAI API key.
+You need Python 3.8 or newer with Tk, and an OpenAI API key.
 
 ```bash
 pip install -r requirements.txt
