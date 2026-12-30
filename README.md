@@ -1,7 +1,7 @@
 # 🌱 SUSTAIN: The Environmentally-Friendly AI 🌱
 
 ![Demo Preview](https://img.shields.io/badge/Demo-Interactive-brightgreen) 
-![Python](https://img.shields.io/badge/Python-3.8+-blue)
+![Python](https://img.shields.io/badge/Python-3.9+-blue)
 ![License](https://img.shields.io/github/license/djleamen/SUSTAIN)
 ![Last Commit](https://img.shields.io/github/last-commit/djleamen/SUSTAIN)
 ![Open Issues](https://img.shields.io/github/issues/djleamen/SUSTAIN)
@@ -16,6 +16,20 @@
 SUSTAIN is an environmentally-friendly, token-optimized AI wrapper designed to reduce compute costs and increase productivity. By filtering out irrelevant words and phrases from prompts, SUSTAIN minimizes the number of tokens sent to and received from the AI, saving energy and boosting performance.
 
 Our mission is to deliver a sustainable, high-efficiency alternative to major large language models (LLMs) while maintaining powerful AI-driven results.🔋
+
+---
+
+## Run it
+
+You need Python 3.9 or newer with Tk, and an OpenAI API key.
+
+```bash
+pip install -r requirements.txt
+cp .env.example .env     # then set OPENAI_API_KEY
+python application/main.py
+```
+
+On the first run, the app downloads spaCy's `en_core_web_sm` model. To run the tests, install `pytest` and run `python -m pytest`.
 
 ---
 
@@ -41,13 +55,15 @@ Our mission is to deliver a sustainable, high-efficiency alternative to major la
   - Example Conversion:  
     - **Input:** "Could you kindly explain machine learning? Thank you!" 
     - **Refined input**: "explain machine learning"
-- Uses Python's word2number module and intelligently strips detected math from a prompt to calculate locally instead of sending to AI, translating into 100% token savings for all math queries.
+- Detects math in a prompt, including numbers written as words, and calculates it locally with a built-in parser instead of sending it to AI. That's a 100% token saving for math queries it recognizes.
   - Example:
     - **Input:** "What's four times three"
-    - **Refined input**: 4*3
+    - **Answered locally**: 12
+
+![The optimizer trimming two prompts and answering two math questions locally](docs/optimizer.png)
   
 ### **2. Short-Form AI Responses**
-- Limits responses to concise, actionable outputs using optimized `max_tokens` settings.
+- Asks for answers under 20 words and caps each response at 50 tokens (`max_tokens`).
 - Example Output:
   - **Refined input**: "explain machine learning"
   - **Output:** "Machine learning is a field of AI that trains computers to learn patterns from data."
@@ -56,7 +72,8 @@ Our mission is to deliver a sustainable, high-efficiency alternative to major la
 - Track token savings and display eco-friendly metrics to users.
 - Example:
   - Token savings: 50%
-  - You have saved: 0.0023 kWh of power and 0.0009 metric tons of CO₂ emissions
+  - A year at this pace saves about 2.0075 kWh of power and 0.0014 metric tons of CO₂ emissions
+- **Tools > Calculate CO2 Savings** projects your current chat over a year. It's a rough estimate: it assumes 0.0001 kWh per token saved, 0.7 kg of CO₂ per kWh, and 50 response tokens saved per message.
 
 ---
 
@@ -64,8 +81,8 @@ Our mission is to deliver a sustainable, high-efficiency alternative to major la
 - [x] Provide additional eco-feedback on overall token savings
 - [x] Convert to web app and deploy on Azure
 - [x] Implement math optimization pipeline
-- [x] Implement caching for frequently requested queries to reduce API calls
-- [x] Convert to Android, iOS apps
+- [x] Implement caching for repeated queries (in memory, for the current session)
+- [ ] Convert to Android, iOS apps (early prototypes exist, without the token optimization)
 - [ ] Implement dynamic summarization based on context length
 
 ---
