@@ -12,6 +12,8 @@
   <img src="application/assets/SUSTAINOriginalBlackTransparentCropped.png" alt="SUSTAIN logo">
 </picture>
 
+**[Watch the demo video](https://youtu.be/HyiEJe4slO8)**
+
 ## Overview
 SUSTAIN is an environmentally-friendly, token-optimized AI wrapper designed to reduce compute costs and increase productivity. By filtering out irrelevant words and phrases from prompts, SUSTAIN minimizes the number of tokens sent to and received from the AI, saving energy and boosting performance.
 
@@ -60,7 +62,6 @@ On the first run, the app downloads spaCy's `en_core_web_sm` model. To run the t
     - **Input:** "What's four times three"
     - **Answered locally**: 12
 
-![The optimizer trimming two prompts and answering two math questions locally](docs/optimizer.png)
   
 ### **2. Short-Form AI Responses**
 - Asks for answers under 20 words and caps each response at 50 tokens (`max_tokens`).
