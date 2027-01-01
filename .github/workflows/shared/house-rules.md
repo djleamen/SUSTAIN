@@ -8,8 +8,12 @@ engine:
   # list. An explicit deny takes precedence over any allow or built-in approval.
   args: ["--deny-tool", "shell"]
 network: defaults
-max-ai-credits: 150
-max-daily-ai-credits: 600
+# Caps from the first measured run (2027-01-01, issue triage on a short issue):
+# the agent used 2.2 AI credits and detection 0.7, about 3 credits ($0.03) in all.
+# About 4x headroom, because a run that reaches its cap produces nothing.
+# CI doctor sets its own, higher per-run cap. The daily cap is per workflow.
+max-ai-credits: 10
+max-daily-ai-credits: 150
 safe-outputs:
   # Pilot (v1.0.0): preview every write in the run summary without making it.
   staged: true
@@ -26,10 +30,10 @@ safe-outputs:
   report-incomplete:
     create-issue: false
   threat-detection:
-    # Detection has its own budget (gh-aw default 400). With the agent's 150,
-    # a run uses about 250 AI credits ($2.50). Both are thresholds: the
-    # request in flight when one is passed is still charged.
-    max-ai-credits: 100
+    # Detection has its own budget (gh-aw default 400). With the agent's 10,
+    # a triage run uses at most about 15 AI credits ($0.15). Both are
+    # thresholds: the request in flight when one is passed is still charged.
+    max-ai-credits: 5
     report-as-issue: false
 tools:
   # gh-aw turns file editing on by default, with write access to every path.
