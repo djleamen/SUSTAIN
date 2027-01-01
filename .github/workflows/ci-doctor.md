@@ -15,6 +15,11 @@ on:
 # Only pushes: a fork PR from a branch named main also matches `branches`.
 if: ${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event == 'push' }}
 timeout-minutes: 10
+# Prefer the cheapest model likely to do the job.
+model: router/economy
+# Reading job logs takes more context than triage, so CI doctor gets its own cap
+# instead of the house rules' 10. Not yet measured: revisit after the first run.
+max-ai-credits: 30
 permissions:
   actions: read
   contents: read
@@ -39,8 +44,8 @@ safe-outputs:
     target: "*"
     required-labels: [ci-failure]
     max: 1
-source: djleamen/agentic-workflows/workflows/ci-doctor.md@1e13e508aad5d3231bcb7ad63a258da58a192f46
-source-sha: "1e13e508aad5d3231bcb7ad63a258da58a192f46"
+source: djleamen/agentic-workflows/workflows/ci-doctor.md@4be7399b9c576b41c35a74e54abfce83fb6d0d5c
+source-sha: "4be7399b9c576b41c35a74e54abfce83fb6d0d5c"
 ---
 
 # CI Failure Doctor

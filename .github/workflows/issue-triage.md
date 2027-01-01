@@ -11,6 +11,8 @@ on:
   roles: all
   skip-bots: [dependabot, github-actions, copilot]
 timeout-minutes: 10
+# Triage is routine, structured work: prefer the cheapest model likely to do it.
+model: router/economy
 # One run at a time per repository, queued in arrival order. Any author can open
 # issues, so a per-issue group would let a burst of them all pass the daily-credit
 # check before any usage is recorded.
@@ -37,8 +39,8 @@ safe-outputs:
     max-labels: 3
   add-comment:
     max: 1
-source: djleamen/agentic-workflows/workflows/issue-triage.md@1e13e508aad5d3231bcb7ad63a258da58a192f46
-source-sha: "1e13e508aad5d3231bcb7ad63a258da58a192f46"
+source: djleamen/agentic-workflows/workflows/issue-triage.md@4be7399b9c576b41c35a74e54abfce83fb6d0d5c
+source-sha: "4be7399b9c576b41c35a74e54abfce83fb6d0d5c"
 ---
 
 # Issue Triage Assistant
